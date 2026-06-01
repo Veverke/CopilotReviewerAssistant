@@ -224,6 +224,13 @@ export class ReviewPanel {
                 <div class="comment-body">${escapeHtml(comment.body)}</div>
               </div>
             </details>
+            ${comment.userReplies && comment.userReplies.length > 0 ? `
+            <details open>
+              <summary>User comments</summary>
+              <div class="details-body">
+                <div class="comment-body user-reply-body">${comment.userReplies.map((r) => escapeHtml(r)).join('<hr/>')}</div>
+              </div>
+            </details>` : ''}
           </div>
         </div>`;
       }).join('\n');

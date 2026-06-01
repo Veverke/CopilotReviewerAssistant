@@ -376,6 +376,51 @@ describe('fetchCopilotComments', () => {
       expect.stringContaining('skipped reply comment id=2')
     );
   });
+
+  it('attaches non-bot user replies to their parent comment as userReplies', async () => {
+    const parent = makeRawComment({ id: 1, user: { login: 'copilot-pull-request-reviewer[bot]' } });
+    const userReply = makeRawComment({ id: 2, in_reply_to_id: 1, user: { login: 'developer' }, body: 'Do it this way instead' });
+    const channel = { appendLine: vi.fn() };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeGraphQLNoResolvedThreads())
+      .mockResolvedValueOnce(makeResponse([parent, userReply]))
+      .mockResolvedValueOnce(makeDisplayNameResponse('developer'));
+
+    const { comments } = await fetchCopilotComments('tok', 'o', 'r', 1, channel);
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0].id).toBe(1);
+    expect(comments[0].userReplies).toEqual(['Do it this way instead']);
+  });
+
+  it('does not attach bot reply comments to userReplies', async () => {
+    const parent = makeRawComment({ id: 1 });
+    const botReply = makeRawComment({ id: 2, in_reply_to_id: 1, user: { login: 'copilot-pull-request-reviewer[bot]' } });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeGraphQLNoResolvedThreads())
+      .mockResolvedValueOnce(makeResponse([parent, botReply]));
+
+    const { comments } = await fetchCopilotComments('tok', 'o', 'r', 1);
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0].userReplies).toBeUndefined();
+  });
+
+  it('attaches multiple user replies to their parent comment', async () => {
+    const parent = makeRawComment({ id: 10 });
+    const reply1 = makeRawComment({ id: 11, in_reply_to_id: 10, user: { login: 'dev1' }, body: 'First suggestion' });
+    const reply2 = makeRawComment({ id: 12, in_reply_to_id: 10, user: { login: 'dev2' }, body: 'Second suggestion' });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeGraphQLNoResolvedThreads())
+      .mockResolvedValueOnce(makeResponse([parent, reply1, reply2]))
+      .mockResolvedValueOnce(makeDisplayNameResponse('dev1'))
+      .mockResolvedValueOnce(makeDisplayNameResponse('dev2'));
+
+    const { comments } = await fetchCopilotComments('tok', 'o', 'r', 1);
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0].userReplies).toEqual(['First suggestion', 'Second suggestion']);
+  });
 });
 
 // ─── fetchPrState ─────────────────────────────────────────────────────────────

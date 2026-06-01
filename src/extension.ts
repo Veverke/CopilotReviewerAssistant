@@ -398,7 +398,8 @@ export function activate(context: vscode.ExtensionContext) {
 				? rawComments.filter((c) => selectedIds.includes(c.id))
 				: rawComments;
 			const prompt = buildCopilotChatPrompt(selectedComments);
-			void vscode.commands.executeCommand('workbench.action.chat.open', { query: prompt });
+			void vscode.commands.executeCommand('workbench.action.chat.newChat')
+				.then(() => vscode.commands.executeCommand('workbench.action.chat.open', { query: prompt }));
 		}, (selectedIds: number[]) => {
 			// onStageCommitAndPush — confirm then commit + push selected results
 			void (async () => {
@@ -484,6 +485,13 @@ export function buildCopilotChatPrompt(comments: import('./githubApi').ReviewCom
 		lines.push('**Reviewer comment:**');
 		lines.push(c.body);
 		lines.push('');
+		if (c.userReplies && c.userReplies.length > 0) {
+			lines.push("**User comments (take into account when implementing):**");
+			for (const reply of c.userReplies) {
+				lines.push(reply);
+			}
+			lines.push('');
+		}
 	}
 	return lines.join('\n');
 }

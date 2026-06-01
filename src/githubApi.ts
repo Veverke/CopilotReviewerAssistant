@@ -6,6 +6,7 @@ export interface ReviewComment {
   diffHunk: string;
   htmlUrl: string;
   reviewer: string;
+  userReplies?: string[];
 }
 
 export interface PrMetadata {
@@ -168,41 +169,56 @@ export async function fetchCopilotComments(
   let totalSeen = 0;
   let outdatedCount = 0;
 
+  // Phase 1: collect all raw comments across pages
+  const allRawItems: GitHubPrComment[] = [];
   while (true) {
     const items = await fetchPage(token, owner, repo, pullNumber, page);
-    totalSeen += items.length;
-
-    for (const c of items) {
-      if (c.subject_type === 'line' && c.position === null) {
-        outdatedCount++;
-        outputChannel?.appendLine(`[githubApi] skipped outdated comment id=${c.id}`);
-        continue;
-      }
-      if (c.in_reply_to_id != null) {
-        outputChannel?.appendLine(`[githubApi] skipped reply comment id=${c.id} (reply to ${c.in_reply_to_id})`);
-        continue;
-      }
-      if (resolvedIds.has(c.id)) {
-        outputChannel?.appendLine(`[githubApi] skipped resolved comment id=${c.id}`);
-        continue;
-      }
-      outputChannel?.appendLine(`[githubApi] id=${c.id} reviewer=${c.user?.login ?? '(unknown)'} path="${c.path}"`);
-      const body = c.body ?? '';
-      all.push({
-        id: c.id,
-        path: c.path ?? '',
-        line: c.line ?? c.original_line ?? 0,
-        body,
-        diffHunk: c.diff_hunk ?? '',
-        htmlUrl: c.html_url,
-        reviewer: c.user?.login ?? '',
-      });
-    }
-
+    allRawItems.push(...items);
     if (items.length < 100) {
       break;
     }
     page++;
+  }
+  totalSeen = allRawItems.length;
+
+  // Phase 2: build a map of user (non-bot) replies keyed by parent comment id
+  const userReplyMap = new Map<number, string[]>();
+  for (const c of allRawItems) {
+    if (c.in_reply_to_id != null && !isCopilotBot(c.user?.login ?? '', additionalBotLogins ?? [])) {
+      const existing = userReplyMap.get(c.in_reply_to_id) ?? [];
+      existing.push(c.body ?? '');
+      userReplyMap.set(c.in_reply_to_id, existing);
+    }
+  }
+
+  // Phase 3: process top-level comments and attach collected user replies
+  for (const c of allRawItems) {
+    if (c.subject_type === 'line' && c.position === null) {
+      outdatedCount++;
+      outputChannel?.appendLine(`[githubApi] skipped outdated comment id=${c.id}`);
+      continue;
+    }
+    if (c.in_reply_to_id != null) {
+      outputChannel?.appendLine(`[githubApi] skipped reply comment id=${c.id} (reply to ${c.in_reply_to_id})`);
+      continue;
+    }
+    if (resolvedIds.has(c.id)) {
+      outputChannel?.appendLine(`[githubApi] skipped resolved comment id=${c.id}`);
+      continue;
+    }
+    outputChannel?.appendLine(`[githubApi] id=${c.id} reviewer=${c.user?.login ?? '(unknown)'} path="${c.path}"`);
+    const body = c.body ?? '';
+    const userReplies = userReplyMap.get(c.id);
+    all.push({
+      id: c.id,
+      path: c.path ?? '',
+      line: c.line ?? c.original_line ?? 0,
+      body,
+      diffHunk: c.diff_hunk ?? '',
+      htmlUrl: c.html_url,
+      reviewer: c.user?.login ?? '',
+      ...(userReplies && userReplies.length > 0 ? { userReplies } : {}),
+    });
   }
 
   outputChannel?.appendLine(`[githubApi] total inline comments: ${totalSeen}, returned: ${all.length}, outdated skipped: ${outdatedCount}`);
