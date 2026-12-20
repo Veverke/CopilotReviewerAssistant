@@ -3,8 +3,8 @@
 import * as vscode from 'vscode';
 import { getGitHubToken, storePat, clearPat, signInWithBrowser, refreshSession, hasPat, setAuthOutputChannel } from './auth';
 import { pickFromOpenPrs } from './prInput';
-import { fetchCopilotComments, fetchCurrentUser, fetchHasCopilotReview, fetchOpenPullRequests, fetchPrDetails, postReplyComment, resolveReviewThread } from './githubApi';
-import type { PrDetails, PrFilterMode } from './githubApi';
+import { attachReviewTitles, fetchCopilotComments, fetchCopilotReviewTitles, fetchCurrentUser, fetchOpenPullRequests, fetchPrDetails, postReplyComment, resolveReviewThread } from './githubApi';
+import type { PrDetails, PrFilterMode, ReviewComment } from './githubApi';
 import { ReviewPanel } from './reviewPanel';
 import { DoneFixResult } from './fixApplier';
 import { stageFiles, commitChanges, pushChanges, getAllRemoteOwnerRepos } from './gitHelper';
@@ -99,7 +99,7 @@ export function activate(context: vscode.ExtensionContext) {
 			.get<string[]>('additionalBotLogins') ?? [];
 		const prFilterMode: PrFilterMode = vscode.workspace
 			.getConfiguration('copilotReviewer')
-			.get<PrFilterMode>('prFilter') ?? 'assigned';
+			.get<PrFilterMode>('prFilter') ?? 'all';
 
 		async function fetchPrsForAllRepos(tok: string, user: string | undefined): Promise<import('./githubApi').OpenPr[]> {
 			const settled = await Promise.allSettled(
@@ -117,13 +117,6 @@ export function activate(context: vscode.ExtensionContext) {
 			}
 			if (firstAccessError && prs.length === 0) { throw new Error(firstAccessError); }
 			return prs;
-		}
-
-		async function filterByOpenReviews(tok: string, prs: import('./githubApi').OpenPr[]): Promise<import('./githubApi').OpenPr[]> {
-			const checks = await Promise.allSettled(
-				prs.map((pr) => fetchHasCopilotReview(tok, pr.owner, pr.repo, pr.pullNumber, additionalBotLogins))
-			);
-			return prs.filter((_, i) => checks[i].status === 'fulfilled' && (checks[i] as PromiseFulfilledResult<boolean>).value);
 		}
 
 		try {
@@ -146,9 +139,8 @@ export function activate(context: vscode.ExtensionContext) {
 						}
 					}
 
-					progress.report({ message: 'Checking for open reviews…' });
-					openPrs = await filterByOpenReviews(token, openPrs);
-					outputChannel.appendLine(`[auth] PR fetch succeeded — ${openPrs.length} PR(s) with open reviews`);
+					progress.report({ message: 'Preparing PR list…' });
+					outputChannel.appendLine(`[auth] PR fetch succeeded — ${openPrs.length} PR(s) available`);
 				}
 			);
 		} catch (err: unknown) {
@@ -174,7 +166,6 @@ export function activate(context: vscode.ExtensionContext) {
 					outputChannel.appendLine(`[auth] Post-refresh user => ${newUser ?? '(null)'}`);
 					try {
 						openPrs = await fetchPrsForAllRepos(token, newUser ?? undefined);
-						openPrs = await filterByOpenReviews(token, openPrs);
 						outputChannel.appendLine(`[auth] Post-refresh PR fetch => ${openPrs.length} PR(s)`);
 					} catch (retryErr: unknown) {
 						outputChannel.appendLine(`[auth] Post-refresh PR fetch threw: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`);
@@ -190,7 +181,6 @@ export function activate(context: vscode.ExtensionContext) {
 						const newUser = await fetchCurrentUser(token);
 						try {
 							openPrs = await fetchPrsForAllRepos(token, newUser ?? undefined);
-							openPrs = await filterByOpenReviews(token, openPrs);
 							outputChannel.appendLine(`[auth] Post-alternate PR fetch => ${openPrs.length} PR(s)`);
 						} catch (retryErr: unknown) {
 							outputChannel.appendLine(`[auth] Post-alternate PR fetch threw: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`);
@@ -255,6 +245,14 @@ export function activate(context: vscode.ExtensionContext) {
 
 					panel.postLoadingProgress(8, 10, 'Loading PR details…');
 					prDetails = await prDetailsPromise;
+
+					// Attach Copilot review titles (e.g. "Exclude continue-on-error stages ...")
+					// to every comment that belongs to that review. Fails open.
+					panel.postLoadingProgress(9, 10, 'Reading review titles…');
+					const reviewTitles = await fetchCopilotReviewTitles(
+						tok, coords.owner, coords.repo, coords.pullNumber, additionalBotLogins, outputChannel
+					);
+					attachReviewTitles(fetchResult!.comments, reviewTitles);
 					panel.postLoadingProgress(10, 10, 'Rendering…');
 				}
 			);
@@ -380,11 +378,7 @@ export function activate(context: vscode.ExtensionContext) {
 		}
 
 		const rawComments = fetchResult!.comments;
-		const annotatedComments: AnnotatedComment[] = rawComments.map((c) => ({
-			comment: c,
-			workPlan: '',
-			complexity: classifyComplexity(c),
-		}));
+		const annotatedComments: AnnotatedComment[] = buildAnnotatedComments(rawComments);
 		const allDoneResults: DoneFixResult[] = rawComments.map((c) => ({
 			commentId: c.id,
 			commentPath: c.path,
@@ -437,6 +431,32 @@ export function activate(context: vscode.ExtensionContext) {
 
 // This method is called when your extension is deactivated
 export function deactivate() {}
+
+/**
+ * Builds the panel's annotated comments.
+ *
+ * GitHub Copilot reports its own severity for each comment
+ * (`copilot_code_review_severity` → {@link ReviewComment.copilotSeverity}); when
+ * present it is authoritative and the local heuristic must not overwrite it.
+ */
+export function buildAnnotatedComments(comments: ReviewComment[]): AnnotatedComment[] {
+	return comments.map((comment): AnnotatedComment => {
+		if (comment.copilotSeverity) {
+			return {
+				comment,
+				workPlan: '',
+				complexity: comment.copilotSeverity,
+				complexitySource: 'copilot',
+			};
+		}
+		return {
+			comment,
+			workPlan: '',
+			complexity: classifyComplexity(comment),
+			complexitySource: 'local',
+		};
+	});
+}
 
 // Complexity classifier using the same regex patterns as classifyIssue() in workPlanGenerator.ts.
 // ABSTRACTION issues require multi-layer changes → high.

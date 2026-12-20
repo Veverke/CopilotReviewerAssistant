@@ -277,6 +277,37 @@ button.secondary:hover:not(:disabled) {
   color: var(--vscode-button-foreground);
 }
 
+/* File-name chip rendered as a link to the matching review comment */
+.badge-link {
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.badge-link:hover,
+.badge-link:focus-visible {
+  background-color: var(--vscode-textLink-foreground);
+  color: var(--vscode-button-foreground);
+  text-decoration: none;
+}
+
+/* Review title (only rendered when the review/comment carries one) */
+.card-title {
+  font-size: 0.9em;
+  font-weight: 700;
+  color: var(--vscode-foreground);
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
+/* "30m ago" relative timestamp */
+.time-ago {
+  font-size: 0.75em;
+  color: var(--vscode-descriptionForeground);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 details {
   margin-bottom: 8px;
 }
@@ -934,6 +965,11 @@ a:focus-visible {
   background-color: rgba(239, 68, 68, 0.12);
   color: #f87171;
   border-color: rgba(239, 68, 68, 0.3);
+}
+
+/* Dashed border marks a severity reported by GitHub Copilot itself. */
+.complexity-badge.complexity-from-copilot {
+  border-style: dashed;
 }
 
 /* ─── Group / sort controls ──────────────────────────────────────────────── */

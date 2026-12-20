@@ -103,6 +103,10 @@ describe('pickFromOpenPrs', () => {
     return { owner: 'owner', repo: 'repo', pullNumber: n, title: `Fix issue ${n}`, htmlUrl: `https://github.com/owner/repo/pull/${n}` };
   }
 
+  function makeDraftPr(n: number): OpenPr {
+    return { ...makeOpenPr(n), isDraft: true };
+  }
+
   it('shows a QuickPick with one item per PR', async () => {
     vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
     await pickFromOpenPrs([makeOpenPr(1), makeOpenPr(2)]);
@@ -111,9 +115,9 @@ describe('pickFromOpenPrs', () => {
     expect(items).toHaveLength(2);
   });
 
-  it('returns PrCoordinates for the selected PR', async () => {
+  it('returns PrCoordinates for the selected PR row', async () => {
     vi.mocked(vscode.window.showQuickPick).mockResolvedValue(
-      { label: '#7 — Fix issue 7', owner: 'owner', repo: 'repo', pullNumber: 7 } as any
+      { label: '#7 — Fix issue 7', coordinates: { owner: 'owner', repo: 'repo', pullNumber: 7 } } as any
     );
     const result = await pickFromOpenPrs([makeOpenPr(7)]);
     expect(result).toEqual({ owner: 'owner', repo: 'repo', pullNumber: 7 });
@@ -157,6 +161,75 @@ describe('pickFromOpenPrs', () => {
     const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
     expect(items[0].label).toBe('org1/repoA #1 — Fix A');
     expect(items[1].label).toBe('org2/repoB #2 — Fix B');
+  });
+
+  // ─── Draft filter ──────────────────────────────────────────────────────────
+
+  it('lists every PR by default and adds a "Hide drafts" toggle when drafts exist', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs([makeOpenPr(1), makeDraftPr(2)]);
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+
+    expect(items).toHaveLength(3); // toggle + 2 PRs
+    expect(items[0].toggleDrafts).toBe(true);
+    expect(items[0].label).toContain('Hide drafts');
+    expect(items[0].description).toBe('1 draft PR shown');
+
+    const draftRow = items.find((i) => i.coordinates?.pullNumber === 2);
+    expect(draftRow).toBeDefined();
+    expect(draftRow.description).toBe('Draft');
+  });
+
+  it('picking the toggle hides drafts and re-opens the picker', async () => {
+    vi.mocked(vscode.window.showQuickPick)
+      .mockResolvedValueOnce({ label: '$(eye-closed) Hide drafts', toggleDrafts: true } as any)
+      .mockResolvedValueOnce({
+        label: '#1 — Fix issue 1',
+        coordinates: { owner: 'owner', repo: 'repo', pullNumber: 1 },
+      } as any);
+
+    const result = await pickFromOpenPrs([makeOpenPr(1), makeDraftPr(2)]);
+
+    expect(result).toEqual({ owner: 'owner', repo: 'repo', pullNumber: 1 });
+    expect(vscode.window.showQuickPick).toHaveBeenCalledTimes(2);
+
+    const secondItems: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[1][0] as any[];
+    expect(secondItems[0].label).toContain('Show drafts');
+    expect(secondItems[0].description).toBe('1 draft PR hidden');
+    expect(secondItems.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
+  });
+
+  it('picking the toggle a second time shows drafts again', async () => {
+    vi.mocked(vscode.window.showQuickPick)
+      .mockResolvedValueOnce({ label: 'Hide drafts', toggleDrafts: true } as any)
+      .mockResolvedValueOnce({ label: 'Show drafts', toggleDrafts: true } as any)
+      .mockResolvedValueOnce({
+        label: '#2 — Fix issue 2',
+        coordinates: { owner: 'owner', repo: 'repo', pullNumber: 2 },
+      } as any);
+
+    const result = await pickFromOpenPrs([makeOpenPr(1), makeDraftPr(2)]);
+
+    expect(result).toEqual({ owner: 'owner', repo: 'repo', pullNumber: 2 });
+    const thirdItems: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[2][0] as any[];
+    expect(thirdItems.some((i) => i.coordinates?.pullNumber === 2)).toBe(true);
+  });
+
+  it('starts with drafts hidden when the hideDrafts option is set', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs([makeOpenPr(1), makeDraftPr(2)], { hideDrafts: true });
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+
+    expect(items[0].label).toContain('Show drafts');
+    expect(items.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
+  });
+
+  it('offers no drafts toggle when every PR is a regular PR', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs([makeOpenPr(1), makeOpenPr(2)]);
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+
+    expect(items.every((i) => !i.toggleDrafts)).toBe(true);
   });
 });
 

@@ -40,8 +40,66 @@ export function parsePrUrl(url: string): PrCoordinates {
   return { owner: match[1], repo: match[2], pullNumber };
 }
 
+export interface PickFromOpenPrsOptions {
+  /** Start with draft PRs hidden. Defaults to false (every PR is listed). */
+  hideDrafts?: boolean;
+}
+
+/** QuickPick row: either a PR (with coordinates) or the drafts toggle. */
+interface PrQuickPickItem extends vscode.QuickPickItem {
+  coordinates?: PrCoordinates;
+  /** Set on the row that shows/hides draft PRs. */
+  toggleDrafts?: boolean;
+}
+
+/**
+ * Builds the QuickPick rows: an optional drafts toggle followed by the PRs.
+ * The repo prefix is only added when the PRs span multiple repositories.
+ */
+function buildPrQuickPickItems(
+  prs: OpenPr[],
+  hideDrafts: boolean,
+  draftCount: number,
+): PrQuickPickItem[] {
+  const items: PrQuickPickItem[] = [];
+
+  if (draftCount > 0) {
+    const draftLabel = draftCount === 1 ? '1 draft PR' : `${draftCount} draft PRs`;
+    items.push({
+      label: hideDrafts ? '$(eye) Show drafts' : '$(eye-closed) Hide drafts',
+      description: hideDrafts ? `${draftLabel} hidden` : `${draftLabel} shown`,
+      toggleDrafts: true,
+    });
+  }
+
+  const visiblePrs = hideDrafts ? prs.filter((pr) => !pr.isDraft) : prs;
+  const distinctRepos = new Set(prs.map((pr) => `${pr.owner}/${pr.repo}`));
+  const multiRepo = distinctRepos.size > 1;
+
+  for (const pr of visiblePrs) {
+    items.push({
+      label: multiRepo
+        ? `${pr.owner}/${pr.repo} #${pr.pullNumber} — ${pr.title}`
+        : `#${pr.pullNumber} — ${pr.title}`,
+      description: pr.isDraft ? 'Draft' : undefined,
+      coordinates: { owner: pr.owner, repo: pr.repo, pullNumber: pr.pullNumber },
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Lets the user pick one of the open PRs.
+ *
+ * Every PR is listed (drafts included). When drafts exist, the first row is a
+ * toggle that hides/shows them without re-fetching; picking it re-opens the
+ * picker with the new filter. Falls back to manual URL entry when no PRs were
+ * found.
+ */
 export async function pickFromOpenPrs(
   prs: OpenPr[],
+  options: PickFromOpenPrsOptions = {},
 ): Promise<PrCoordinates | undefined> {
   if (prs.length === 0) {
     // No open PRs found — fall back to manual URL entry
@@ -52,28 +110,28 @@ export async function pickFromOpenPrs(
     return parsePrUrl(rawUrl);
   }
 
-  // Show owner/repo prefix in the label only when PRs span multiple repos
-  const distinctRepos = new Set(prs.map((pr) => `${pr.owner}/${pr.repo}`));
-  const multiRepo = distinctRepos.size > 1;
+  const draftCount = prs.filter((pr) => pr.isDraft).length;
+  let hideDrafts = options.hideDrafts ?? false;
 
-  const items = prs.map((pr) => ({
-    label: multiRepo
-      ? `${pr.owner}/${pr.repo} #${pr.pullNumber} — ${pr.title}`
-      : `#${pr.pullNumber} — ${pr.title}`,
-    owner: pr.owner,
-    repo: pr.repo,
-    pullNumber: pr.pullNumber,
-  }));
+  for (;;) {
+    const items = buildPrQuickPickItems(prs, hideDrafts, draftCount);
+    const picked = await vscode.window.showQuickPick(items, {
+      title: 'Copilot Reviewer Assistant — Select a Pull Request',
+      placeHolder: draftCount > 0
+        ? 'Select an open PR — use the first row to show or hide drafts'
+        : 'Select an open PR to load Copilot review recommendations',
+      ignoreFocusOut: true,
+    });
 
-  const picked = await vscode.window.showQuickPick(items, {
-    title: 'Copilot Reviewer Assistant — Select a Pull Request',
-    placeHolder: 'Select an open PR to load Copilot review recommendations',
-    ignoreFocusOut: true,
-  });
+    if (!picked) {
+      return undefined;
+    }
 
-  if (!picked) {
-    return undefined;
+    if (picked.toggleDrafts) {
+      hideDrafts = !hideDrafts;
+      continue;
+    }
+
+    return picked.coordinates;
   }
-
-  return { owner: picked.owner, repo: picked.repo, pullNumber: picked.pullNumber };
 }

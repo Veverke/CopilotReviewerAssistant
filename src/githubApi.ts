@@ -1,3 +1,5 @@
+export type CopilotSeverity = 'low' | 'medium' | 'high';
+
 export interface ReviewComment {
   id: number;
   path: string;
@@ -7,6 +9,14 @@ export interface ReviewComment {
   htmlUrl: string;
   reviewer: string;
   userReplies?: string[];
+  /** ISO timestamp of when the comment was created (GitHub `created_at`). */
+  createdAt?: string;
+  /** Id of the pull request review this comment belongs to (`pull_request_review_id`). */
+  reviewId?: number;
+  /** Short title parsed from the comment body or from its parent review body. */
+  title?: string;
+  /** Severity reported by GitHub Copilot (`copilot_code_review_severity`), when present. */
+  copilotSeverity?: CopilotSeverity;
 }
 
 export interface PrMetadata {
@@ -23,10 +33,14 @@ interface GitHubPrComment {
   original_line: number | null;
   position: number | null;
   in_reply_to_id?: number | null;
+  pull_request_review_id?: number | null;
   subject_type?: string;
   body: string;
   diff_hunk: string;
   html_url: string;
+  created_at?: string;
+  is_copilot_code_review?: boolean;
+  copilot_code_review_severity?: string | null;
   user: {
     login: string;
   } | null;
@@ -65,6 +79,147 @@ function isCopilotBot(login: string, additionalLogins: readonly string[] = []): 
 export function reviewerDisplayName(login: string): string {
   if (COPILOT_BOT_LOGINS.has(login)) { return 'Copilot'; }
   return login.replace('[bot]', ' (bot)').replace(/ \(bot\)$/, ' (bot)').trim();
+}
+
+// ─── Review titles & Copilot severity ─────────────────────────────────────────
+
+/**
+ * Headings/labels Copilot uses as structural markers rather than as a review
+ * title. They are skipped while looking for a title so a generic
+ * "## Pull request overview" header is never shown as a title.
+ */
+const GENERIC_TITLE_LABELS = new Set([
+  'pull request overview',
+  'pr overview',
+  'overview',
+  'summary',
+  'review summary',
+  'review details',
+  'reviewed changes',
+  'changes',
+  'details',
+]);
+
+/** A markdown heading is only treated as a title when it is reasonably short. */
+const MAX_TITLE_LENGTH = 120;
+/** A plain (non-heading) first line is only treated as a title when it is short. */
+const MAX_PLAIN_TITLE_LENGTH = 80;
+
+/** Normalises a markdown title fragment into plain text. */
+function normaliseTitleText(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // [text](url) → text
+    .replace(/[*_`~]/g, '')                  // emphasis / inline-code markers
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.;:,]+$/, '')
+    .trim();
+}
+
+/** Removes leading blank lines and leading HTML comment blocks. */
+function stripLeadingNoise(text: string): string {
+  let rest = text.replace(/\r\n/g, '\n');
+  for (;;) {
+    rest = rest.replace(/^[ \t]*\n+/, '');
+    if (!rest.startsWith('<!--')) { return rest; }
+    const end = rest.indexOf('-->');
+    if (end === -1) { return ''; }
+    rest = rest.slice(end + 3);
+  }
+}
+
+export interface LeadingTitle {
+  /** The parsed title, when the text starts with a title-like line. */
+  title?: string;
+  /** The text with the title line (and everything before it) removed. */
+  body: string;
+}
+
+/**
+ * Extracts a leading markdown title from `text`.
+ *
+ * A title is either the first markdown heading (`#`…`######`) or the first
+ * bold-only line (`**Like this**`). Generic labels such as
+ * "Pull request overview" are skipped. When `allowPlainLine` is true a short,
+ * punctuation-free first line is also accepted as a title — Copilot review
+ * bodies sometimes lead with a bare title line instead of a heading.
+ *
+ * The returned `body` no longer contains the title line.
+ */
+function scanLeadingTitle(text: string, allowPlainLine: boolean): LeadingTitle {
+  const original = text ?? '';
+  const lines = stripLeadingNoise(original).split('\n');
+
+  let index = 0;
+  while (index < lines.length && !lines[index].trim()) { index++; }
+
+  let scanned = 0;
+  while (index < lines.length && scanned < 5) {
+    const line = lines[index].trim();
+    const heading = /^#{1,6}\s+(.+?)\s*#*$/.exec(line);
+    const boldOnly = /^\*\*(.+)\*\*$/.exec(line);
+    const rawTitle = heading ? heading[1] : boldOnly ? boldOnly[1] : undefined;
+    if (!rawTitle) { break; }
+
+    const title = normaliseTitleText(rawTitle);
+    if (title.length > 0 && title.length <= MAX_TITLE_LENGTH && !GENERIC_TITLE_LABELS.has(title.toLowerCase())) {
+      const body = lines.slice(index + 1).join('\n').replace(/^(?:[ \t]*\n)+/, '');
+      return { title, body };
+    }
+
+    // Generic label — keep looking past it.
+    index++;
+    while (index < lines.length && !lines[index].trim()) { index++; }
+    scanned++;
+  }
+
+  if (allowPlainLine) {
+    const candidate = (lines[index] ?? '').trim();
+    const isListOrQuote = /^(?:[-*+|>]|\d+\.)\s/.test(candidate);
+    if (
+      candidate.length > 0 &&
+      candidate.length <= MAX_PLAIN_TITLE_LENGTH &&
+      !candidate.startsWith('#') &&
+      !isListOrQuote &&
+      !/[.:;,!?]$/.test(candidate) &&
+      !GENERIC_TITLE_LABELS.has(candidate.toLowerCase())
+    ) {
+      const title = normaliseTitleText(candidate);
+      if (title.length > 0 && title.length <= MAX_PLAIN_TITLE_LENGTH) {
+        const body = lines.slice(index + 1).join('\n').replace(/^(?:[ \t]*\n)+/, '');
+        return { title, body };
+      }
+    }
+  }
+
+  return { body: original };
+}
+
+/**
+ * Extracts a title from the top of a review comment body. The returned body has
+ * the title line removed so it is not displayed twice.
+ */
+export function extractLeadingTitle(text: string): LeadingTitle {
+  return scanLeadingTitle(text, false);
+}
+
+/**
+ * Returns the title of a pull request review body, or undefined when the review
+ * has no meaningful leading title (for example it starts with
+ * "## Pull request overview"). The body is never modified.
+ */
+export function extractReviewTitle(body: string | null | undefined): string | undefined {
+  return scanLeadingTitle(body ?? '', true).title;
+}
+
+/**
+ * Maps GitHub's `copilot_code_review_severity` value ("low", "medium", "high")
+ * to a {@link CopilotSeverity}. Unknown/empty values return undefined so the
+ * local heuristic can be used instead.
+ */
+export function parseCopilotSeverity(value: string | null | undefined): CopilotSeverity | undefined {
+  const normalised = (value ?? '').trim().toLowerCase();
+  return normalised === 'low' || normalised === 'medium' || normalised === 'high' ? normalised : undefined;
 }
 
 async function fetchUserDisplayNames(
@@ -207,16 +362,21 @@ export async function fetchCopilotComments(
       continue;
     }
     outputChannel?.appendLine(`[githubApi] id=${c.id} reviewer=${c.user?.login ?? '(unknown)'} path="${c.path}"`);
-    const body = c.body ?? '';
+    const parsed = extractLeadingTitle(c.body ?? '');
+    const severity = parseCopilotSeverity(c.copilot_code_review_severity);
     const userReplies = userReplyMap.get(c.id);
     all.push({
       id: c.id,
       path: c.path ?? '',
       line: c.line ?? c.original_line ?? 0,
-      body,
+      body: parsed.body,
       diffHunk: c.diff_hunk ?? '',
       htmlUrl: c.html_url,
       reviewer: c.user?.login ?? '',
+      ...(parsed.title ? { title: parsed.title } : {}),
+      ...(c.created_at ? { createdAt: c.created_at } : {}),
+      ...(typeof c.pull_request_review_id === 'number' ? { reviewId: c.pull_request_review_id } : {}),
+      ...(severity ? { copilotSeverity: severity } : {}),
       ...(userReplies && userReplies.length > 0 ? { userReplies } : {}),
     });
   }
@@ -305,7 +465,11 @@ export async function fetchPrState(
 
 // ─── List open pull requests ───────────────────────────────────────────────────
 
-export type PrFilterMode = 'both' | 'created' | 'assigned';
+/**
+ * Author/assignee filter for the PR picker.
+ * `all` (default) lists every open PR, drafts included.
+ */
+export type PrFilterMode = 'all' | 'both' | 'created' | 'assigned';
 
 export interface OpenPr {
   owner: string;
@@ -313,12 +477,15 @@ export interface OpenPr {
   pullNumber: number;
   title: string;
   htmlUrl: string;
+  /** True when the pull request is a GitHub draft (`draft: true`). */
+  isDraft?: boolean;
 }
 
 interface GitHubPrListItem {
   number: number;
   title: string;
   html_url: string;
+  draft?: boolean;
   assignees: Array<{ login: string }>;
   user: { login: string };
 }
@@ -341,63 +508,89 @@ export async function fetchCurrentUser(token: string): Promise<string | null> {
   }
 }
 
+/**
+ * Fetches every open pull request of a repository.
+ *
+ * The list endpoint is paginated (100 PRs per page) and every page is followed,
+ * so a busy repository returns *all* of its open PRs. Drafts are included —
+ * the PR picker decides whether to hide them. `filterMode: 'all'` (the default)
+ * skips the author/assignee filter entirely; `'created'`, `'assigned'` and
+ * `'both'` keep the historical behaviour.
+ */
 export async function fetchOpenPullRequests(
   token: string,
   owner: string,
   repo: string,
   currentUser?: string,
-  filterMode: PrFilterMode = 'both'
+  filterMode: PrFilterMode = 'all'
 ): Promise<OpenPr[]> {
-  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&per_page=100`;
-  let response: Response;
-  try {
-    response = await fetchWithRetry(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-    });
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(`Network error while contacting GitHub: ${detail}`);
+  const items: GitHubPrListItem[] = [];
+  let page = 1;
+
+  for (;;) {
+    // Page 1 keeps the bare URL (no `page` param) for backwards compatibility.
+    const pageParam = page === 1 ? '' : `&page=${page}`;
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&per_page=100${pageParam}`;
+
+    let response: Response;
+    try {
+      response = await fetchWithRetry(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      });
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`Network error while contacting GitHub: ${detail}`);
+    }
+
+    if (response.status === 401) {
+      throw new Error('GitHub authentication failed. Please sign in again.');
+    }
+    if (response.status === 403) {
+      throw new Error('Access denied. Ensure your GitHub account has access to this repository.');
+    }
+    if (response.status === 404) {
+      throw new Error('Repository not found: check the owner/repo in your extension settings and ensure your token has access.');
+    }
+    if (!response.ok) {
+      throw new Error(`GitHub API error: ${response.status} ${response.statusText}`);
+    }
+
+    const batch = await response.json() as GitHubPrListItem[];
+    items.push(...batch);
+    if (batch.length < 100) { break; }
+    page++;
   }
 
-  if (response.status === 401) {
-    throw new Error('GitHub authentication failed. Please sign in again.');
-  }
-  if (response.status === 403) {
-    throw new Error('Access denied. Ensure your GitHub account has access to this repository.');
-  }
-  if (response.status === 404) {
-    throw new Error('Repository not found: check the owner/repo in your extension settings and ensure your token has access.');
-  }
-  if (!response.ok) {
-    throw new Error(`GitHub API error: ${response.status} ${response.statusText}`);
-  }
-
-  const items = await response.json() as GitHubPrListItem[];
-  const filtered = currentUser
+  const filtered = currentUser && filterMode !== 'all'
     ? items.filter((pr) => {
-        if (filterMode === 'created') { return pr.user.login === currentUser; }
-        if (filterMode === 'assigned') { return pr.assignees.some((a) => a.login === currentUser); }
-        return pr.user.login === currentUser || pr.assignees.some((a) => a.login === currentUser);
+        if (filterMode === 'created') { return pr.user?.login === currentUser; }
+        if (filterMode === 'assigned') { return pr.assignees?.some((a) => a.login === currentUser) ?? false; }
+        return pr.user?.login === currentUser || (pr.assignees?.some((a) => a.login === currentUser) ?? false);
       })
     : items;
+
   return filtered.map((pr) => ({
     owner,
     repo,
     pullNumber: pr.number,
     title: pr.title,
     htmlUrl: pr.html_url,
+    isDraft: pr.draft === true,
   }));
 }
 
 // ─── Check for open Copilot reviews ─────────────────────────────────────────────
 
 interface GitHubReviewItem {
+  id?: number;
   user: { login: string };
   state: string;
+  body?: string | null;
+  submitted_at?: string;
 }
 
 /**
@@ -430,6 +623,84 @@ export async function fetchHasCopilotReview(
     );
   } catch {
     return false;
+  }
+}
+
+// ─── Copilot review titles ────────────────────────────────────────────────────
+
+/**
+ * Fetches the Copilot reviews of a PR and maps each review id to the title
+ * parsed from its body (when the body carries a title).
+ *
+ * Inline review comments reference their review through `pull_request_review_id`;
+ * the caller can therefore attach a review title to every comment of that
+ * review. Fails open (returns an empty map) so a missing title never prevents
+ * the comments from being shown.
+ */
+export async function fetchCopilotReviewTitles(
+  token: string,
+  owner: string,
+  repo: string,
+  pullNumber: number,
+  additionalBotLogins: readonly string[] = [],
+  outputChannel?: { appendLine(value: string): void }
+): Promise<Map<number, string>> {
+  const titles = new Map<number, string>();
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/reviews?per_page=100`;
+
+  let response: Response;
+  try {
+    response = await fetchWithRetry(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+  } catch {
+    outputChannel?.appendLine('[githubApi] fetchCopilotReviewTitles: network error, skipping review titles');
+    return titles;
+  }
+
+  if (!response.ok) {
+    outputChannel?.appendLine(`[githubApi] fetchCopilotReviewTitles: HTTP ${response.status}, skipping review titles`);
+    return titles;
+  }
+
+  let reviews: GitHubReviewItem[];
+  try {
+    reviews = await response.json() as GitHubReviewItem[];
+  } catch {
+    outputChannel?.appendLine('[githubApi] fetchCopilotReviewTitles: invalid JSON, skipping review titles');
+    return titles;
+  }
+
+  for (const review of reviews) {
+    if (typeof review.id !== 'number') { continue; }
+    if (!isCopilotBot(review.user?.login ?? '', additionalBotLogins)) { continue; }
+    const title = extractReviewTitle(review.body);
+    if (title) { titles.set(review.id, title); }
+  }
+
+  outputChannel?.appendLine(`[githubApi] fetchCopilotReviewTitles: ${titles.size} title(s) found across ${reviews.length} review(s)`);
+  return titles;
+}
+
+/**
+ * Attaches a review-level title to every comment that belongs to that review
+ * and does not already carry its own title. Mutates `comments` in place.
+ *
+ * Comment-level titles (parsed from the comment body) always win over the
+ * title of the parent review.
+ */
+export function attachReviewTitles(
+  comments: ReviewComment[],
+  reviewTitles: ReadonlyMap<number, string>
+): void {
+  for (const comment of comments) {
+    if (comment.title || comment.reviewId === undefined) { continue; }
+    const reviewTitle = reviewTitles.get(comment.reviewId);
+    if (reviewTitle) { comment.title = reviewTitle; }
   }
 }
 

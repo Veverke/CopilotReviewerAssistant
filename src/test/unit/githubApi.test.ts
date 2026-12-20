@@ -40,15 +40,20 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  attachReviewTitles,
+  extractLeadingTitle,
+  extractReviewTitle,
   fetchCopilotComments,
   fetchCurrentUser,
   fetchHasCopilotReview,
   fetchOpenPullRequests,
   fetchPrState,
   fetchPrDetails,
+  parseCopilotSeverity,
   postReplyComment,
   resolveReviewThread,
 } from '../../githubApi';
+import type { ReviewComment } from '../../githubApi';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -631,11 +636,12 @@ describe('fetchOpenPullRequests', () => {
   beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
   afterEach(() => vi.unstubAllGlobals());
 
-  function makePrItem(n: number, authorLogin = 'author', assigneeLogins: string[] = []) {
+  function makePrItem(n: number, authorLogin = 'author', assigneeLogins: string[] = [], draft = false) {
     return {
       number: n,
       title: `PR ${n}`,
       html_url: `https://github.com/o/r/pull/${n}`,
+      draft,
       assignees: assigneeLogins.map((login) => ({ login })),
       user: { login: authorLogin },
     };
@@ -645,8 +651,43 @@ describe('fetchOpenPullRequests', () => {
     vi.mocked(fetch).mockResolvedValueOnce(makeResponse([makePrItem(1), makePrItem(2)]));
     const prs = await fetchOpenPullRequests('tok', 'o', 'r');
     expect(prs).toHaveLength(2);
-    expect(prs[0]).toEqual({ owner: 'o', repo: 'r', pullNumber: 1, title: 'PR 1', htmlUrl: 'https://github.com/o/r/pull/1' });
-    expect(prs[1]).toEqual({ owner: 'o', repo: 'r', pullNumber: 2, title: 'PR 2', htmlUrl: 'https://github.com/o/r/pull/2' });
+    expect(prs[0]).toEqual({ owner: 'o', repo: 'r', pullNumber: 1, title: 'PR 1', htmlUrl: 'https://github.com/o/r/pull/1', isDraft: false });
+    expect(prs[1]).toEqual({ owner: 'o', repo: 'r', pullNumber: 2, title: 'PR 2', htmlUrl: 'https://github.com/o/r/pull/2', isDraft: false });
+  });
+
+  it('marks draft PRs with isDraft: true', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      makeResponse([makePrItem(1, 'author', [], true), makePrItem(2)])
+    );
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r');
+    expect(prs[0].isDraft).toBe(true);
+    expect(prs[1].isDraft).toBe(false);
+  });
+
+  it('follows pagination until a page returns fewer than 100 PRs', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => makePrItem(i + 1));
+    const page2 = [makePrItem(101)];
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeResponse(page1))
+      .mockResolvedValueOnce(makeResponse(page2));
+
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r');
+
+    expect(prs).toHaveLength(101);
+    expect(prs[100].pullNumber).toBe(101);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(fetch).mock.calls[1][0]).toBe(
+      'https://api.github.com/repos/o/r/pulls?state=open&per_page=100&page=2'
+    );
+  });
+
+  it('filterMode "all" ignores currentUser and returns every PR, drafts included', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      makeResponse([makePrItem(1, 'alice', [], true), makePrItem(2, 'bob', ['carol'])])
+    );
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'alice', 'all');
+    expect(prs).toHaveLength(2);
+    expect(prs.map((pr) => pr.pullNumber)).toEqual([1, 2]);
   });
 
   it('returns an empty array for an empty list', async () => {
@@ -684,7 +725,7 @@ describe('fetchOpenPullRequests', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       makeResponse([makePrItem(1, 'alice'), makePrItem(2, 'bob')])
     );
-    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'alice');
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'alice', 'both');
     expect(prs).toHaveLength(1);
     expect(prs[0].pullNumber).toBe(1);
   });
@@ -693,7 +734,7 @@ describe('fetchOpenPullRequests', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       makeResponse([makePrItem(1, 'alice', ['bob']), makePrItem(2, 'alice', ['carol'])])
     );
-    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'bob');
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'bob', 'both');
     expect(prs).toHaveLength(1);
     expect(prs[0].pullNumber).toBe(1);
   });
@@ -702,7 +743,7 @@ describe('fetchOpenPullRequests', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       makeResponse([makePrItem(1, 'alice', ['alice'])])
     );
-    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'alice');
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'alice', 'both');
     expect(prs).toHaveLength(1);
   });
 
@@ -710,8 +751,16 @@ describe('fetchOpenPullRequests', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       makeResponse([makePrItem(1, 'alice'), makePrItem(2, 'bob')])
     );
-    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'charlie');
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'charlie', 'both');
     expect(prs).toHaveLength(0);
+  });
+
+  it('does not filter by currentUser when no filter mode is given (default "all")', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      makeResponse([makePrItem(1, 'alice'), makePrItem(2, 'bob', ['carol'])])
+    );
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r', 'charlie');
+    expect(prs).toHaveLength(2);
   });
 
   it('does not append any query params beyond state and per_page', async () => {
@@ -1010,5 +1059,188 @@ describe('fetchPrDetails', () => {
     const result = await fetchPrState('tok', 'o', 'r', 1);
     expect(result).toEqual({ state: 'closed', merged: true });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── extractLeadingTitle ──────────────────────────────────────────────────────
+
+describe('extractLeadingTitle', () => {
+  it('extracts a markdown heading title and removes it from the body', () => {
+    const result = extractLeadingTitle('### Exclude continue-on-error stages\n\nThe job silently succeeds.');
+    expect(result.title).toBe('Exclude continue-on-error stages');
+    expect(result.body).toBe('The job silently succeeds.');
+  });
+
+  it('extracts a bold-only first line as a title', () => {
+    const result = extractLeadingTitle('**Race condition on shared cache**\n\nUse a lock.');
+    expect(result.title).toBe('Race condition on shared cache');
+    expect(result.body).toBe('Use a lock.');
+  });
+
+  it('skips generic structural headings such as "Pull request overview"', () => {
+    const body = '## Pull request overview\n\nUse const instead of let';
+    const result = extractLeadingTitle(body);
+    expect(result.title).toBeUndefined();
+    expect(result.body).toBe(body);
+  });
+
+  it('leaves a plain comment body untouched', () => {
+    const body = 'Use const instead of let';
+    expect(extractLeadingTitle(body)).toEqual({ body });
+  });
+
+  it('strips leading HTML comment metadata before looking for a title', () => {
+    const result = extractLeadingTitle('<!-- generated -->\n### Title here\n\nBody');
+    expect(result.title).toBe('Title here');
+    expect(result.body).toBe('Body');
+  });
+
+  it('never treats a long heading as a title', () => {
+    const heading = `### ${'x'.repeat(130)}`;
+    expect(extractLeadingTitle(`${heading}\n\nBody`).title).toBeUndefined();
+  });
+});
+
+// ─── extractReviewTitle ──────────────────────────────────────────────────────
+
+describe('extractReviewTitle', () => {
+  it('returns a short plain first line that follows the generic overview heading', () => {
+    const body = '## Pull request overview\n\nExclude continue-on-error stages from entry reports\n\nDetails...';
+    expect(extractReviewTitle(body)).toBe('Exclude continue-on-error stages from entry reports');
+  });
+
+  it('returns undefined for the standard Copilot overview body', () => {
+    const body = '## Pull request overview\n\nThis PR hardens the output against several known triggers.\n\n### Reviewed changes\n\n| File | Description |';
+    expect(extractReviewTitle(body)).toBeUndefined();
+  });
+
+  it('returns undefined for empty, null and undefined bodies', () => {
+    expect(extractReviewTitle('')).toBeUndefined();
+    expect(extractReviewTitle(null)).toBeUndefined();
+    expect(extractReviewTitle(undefined)).toBeUndefined();
+  });
+
+  it('does not modify the review body it reads from', () => {
+    const body = '### Title\n\nBody';
+    extractReviewTitle(body);
+    expect(body).toBe('### Title\n\nBody');
+  });
+});
+
+// ─── parseCopilotSeverity ────────────────────────────────────────────────────
+
+describe('parseCopilotSeverity', () => {
+  it.each(['low', 'medium', 'high', 'HIGH', ' Medium '])('accepts %s', (value) => {
+    expect(parseCopilotSeverity(value)).toBe(value.trim().toLowerCase());
+  });
+
+  it.each([null, undefined, '', 'critical', 'n/a'])('rejects %s', (value) => {
+    expect(parseCopilotSeverity(value as string | null | undefined)).toBeUndefined();
+  });
+});
+
+// ─── fetchCopilotComments metadata (title, time, review id, severity) ────────
+
+describe('fetchCopilotComments metadata', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('maps title, createdAt, reviewId and Copilot severity onto ReviewComment', async () => {
+    const raw = makeRawComment({
+      body: '### Exclude continue-on-error stages\n\nThe job silently succeeds.',
+      created_at: '2026-12-20T09:25:00Z',
+      pull_request_review_id: 987,
+      copilot_code_review_severity: 'high',
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeGraphQLNoResolvedThreads())
+      .mockResolvedValueOnce(makeResponse([raw]));
+
+    const { comments } = await fetchCopilotComments('tok', 'o', 'r', 1);
+
+    expect(comments[0].title).toBe('Exclude continue-on-error stages');
+    expect(comments[0].body).toBe('The job silently succeeds.');
+    expect(comments[0].createdAt).toBe('2026-12-20T09:25:00Z');
+    expect(comments[0].reviewId).toBe(987);
+    expect(comments[0].copilotSeverity).toBe('high');
+  });
+
+  it('omits title / createdAt / reviewId / copilotSeverity when GitHub does not provide them', async () => {
+    const raw = makeRawComment({ copilot_code_review_severity: null });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(makeGraphQLNoResolvedThreads())
+      .mockResolvedValueOnce(makeResponse([raw]));
+
+    const { comments } = await fetchCopilotComments('tok', 'o', 'r', 1);
+
+    expect(comments[0].title).toBeUndefined();
+    expect(comments[0].createdAt).toBeUndefined();
+    expect(comments[0].reviewId).toBeUndefined();
+    expect(comments[0].copilotSeverity).toBeUndefined();
+  });
+});
+
+// ─── attachReviewTitles ──────────────────────────────────────────────────────
+
+describe('attachReviewTitles', () => {
+  function makeReviewComment(overrides: Partial<ReviewComment> = {}): ReviewComment {
+    return {
+      id: 1,
+      path: 'src/foo.ts',
+      line: 10,
+      body: 'Use const',
+      diffHunk: '',
+      htmlUrl: 'https://github.com/o/r/pull/1#comment-1',
+      reviewer: 'Copilot',
+      ...overrides,
+    };
+  }
+
+  it('attaches the review title to every comment of that review', () => {
+    const comments = [
+      makeReviewComment({ id: 1, reviewId: 10 }),
+      makeReviewComment({ id: 2, reviewId: 10 }),
+    ];
+
+    attachReviewTitles(comments, new Map([[10, 'Exclude continue-on-error stages']]));
+
+    expect(comments[0].title).toBe('Exclude continue-on-error stages');
+    expect(comments[1].title).toBe('Exclude continue-on-error stages');
+  });
+
+  it('does not overwrite a comment-level title', () => {
+    const comments = [makeReviewComment({ reviewId: 10, title: 'Comment title' })];
+
+    attachReviewTitles(comments, new Map([[10, 'Review title']]));
+
+    expect(comments[0].title).toBe('Comment title');
+  });
+
+  it('leaves comments without a review id untouched', () => {
+    const comments = [makeReviewComment()];
+
+    attachReviewTitles(comments, new Map([[10, 'Review title']]));
+
+    expect(comments[0].title).toBeUndefined();
+  });
+
+  it('leaves comments untouched when the review carries no title', () => {
+    const comments = [makeReviewComment({ reviewId: 10 })];
+
+    attachReviewTitles(comments, new Map());
+
+    expect(comments[0].title).toBeUndefined();
+  });
+
+  it('only touches comments whose review has a title', () => {
+    const comments = [
+      makeReviewComment({ id: 1, reviewId: 10 }),
+      makeReviewComment({ id: 2, reviewId: 20 }),
+    ];
+
+    attachReviewTitles(comments, new Map([[10, 'Only this one']]));
+
+    expect(comments[0].title).toBe('Only this one');
+    expect(comments[1].title).toBeUndefined();
   });
 });

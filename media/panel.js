@@ -100,8 +100,11 @@
   updateSelectAll();
 
   // ─── Grouping state ──────────────────────────────────────────────────────────
-  var currentGroup = 'none';  // 'none' | 'file' | 'complexity'
+  var currentGroup = 'none';  // 'none' | 'file' | 'complexity' | 'date'
   var collapsedGroups = new Set();
+
+  // Snapshot of the original DOM order so "Group: None" can always restore it.
+  var initialCardOrder = getAllCards();
 
   var COMPLEXITY_GROUP_ORDER = ['high', 'medium', 'low'];
   var COMPLEXITY_GROUP_LABELS = { high: 'High', medium: 'Medium', low: 'Low' };
@@ -128,12 +131,35 @@
     Array.from(list.querySelectorAll('.group-header')).forEach(function(el) { list.removeChild(el); });
 
     if (currentGroup === 'none') {
-      cards.forEach(function(c) { c.style.display = ''; list.appendChild(c); });
+      // Restore the original order (cards may have been re-ordered by a group mode).
+      var present = new Set(cards);
+      initialCardOrder.forEach(function(c) {
+        if (present.has(c)) {
+          c.style.display = '';
+          list.appendChild(c);
+        }
+      });
+      cards.forEach(function(c) {
+        if (initialCardOrder.indexOf(c) === -1) {
+          c.style.display = '';
+          list.appendChild(c);
+        }
+      });
       return;
     }
 
     var groups = {};
     var groupOrder = [];
+
+    // Timestamp of the newest card in a group — used to order date groups.
+    function groupTimestamp(key) {
+      var newest = 0;
+      (groups[key] || []).forEach(function(c) {
+        var value = Number(c.dataset.created) || 0;
+        if (value > newest) { newest = value; }
+      });
+      return newest;
+    }
 
     if (currentGroup === 'file') {
       cards.forEach(function(c) {
@@ -151,6 +177,22 @@
         groups[key].push(c);
       });
       groupOrder = COMPLEXITY_GROUP_ORDER.filter(function(k) { return groups[k] && groups[k].length > 0; });
+    } else if (currentGroup === 'date') {
+      cards.forEach(function(c) {
+        var key = c.dataset.dayLabel || 'Undated';
+        if (!groups[key]) { groups[key] = []; }
+        groups[key].push(c);
+      });
+      // Newest day first…
+      groupOrder = Object.keys(groups).sort(function(a, b) {
+        return groupTimestamp(b) - groupTimestamp(a);
+      });
+      // …and newest comment first inside each day.
+      Object.keys(groups).forEach(function(k) {
+        groups[k].sort(function(a, b) {
+          return (Number(b.dataset.created) || 0) - (Number(a.dataset.created) || 0);
+        });
+      });
     }
 
     groupOrder.forEach(function(key) {

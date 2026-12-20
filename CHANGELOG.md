@@ -4,6 +4,25 @@ All notable changes to the "Copilot Reviewer Assistant" extension will be docume
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [Unreleased]
+
+### Added
+
+- PR picker lists **every** open PR from all detected repositories (drafts included) and offers a **Hide drafts / Show drafts** toggle.
+- Cards show the review title when the Copilot review carries one, and how long ago the review was left (e.g. `30m ago`).
+- The file-name chip is a link to the matching review comment on GitHub.
+- **Group by → Date** groups comments by day, newest first.
+- Copilot's own severity (`copilot_code_review_severity`) is displayed when GitHub reports one, instead of being overwritten by the local heuristic.
+
+### Changed
+
+- `copilotReviewer.prFilter` gained the `"all"` value, now the default: PRs are no longer hidden when they have no open Copilot review.
+- The open-PR list follows GitHub pagination, so repositories with more than 100 open PRs are listed completely.
+
+### Fixed
+
+- Only a single PR appeared in the picker: PRs without an open Copilot review were dropped, and the previous default filter (`"assigned"`) hid PRs the user had neither authored nor been assigned to.
+
 ## [1.0.0] — 2026-04-30
 
 ### Added
