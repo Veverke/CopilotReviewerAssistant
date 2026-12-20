@@ -1,12 +1,15 @@
 # Copilot Reviewer Assistant
 
-[![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Veverke.copilot-reviewer-assistant?label=VS%20Code%20Marketplace&logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=Veverke.copilot-reviewer-assistant)
-[![Installs](https://img.shields.io/visual-studio-marketplace/i/Veverke.copilot-reviewer-assistant?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=Veverke.copilot-reviewer-assistant)
-[![Rating](https://img.shields.io/visual-studio-marketplace/r/Veverke.copilot-reviewer-assistant?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=Veverke.copilot-reviewer-assistant)
+[![VS Code Marketplace Version](https://vsmarketplacebadges.dev/version/Veverke.copilot-reviewer-assistant.svg)](https://marketplace.visualstudio.com/items?itemName=Veverke.copilot-reviewer-assistant)
+[![Installs](https://vsmarketplacebadges.dev/installs/Veverke.copilot-reviewer-assistant.svg)](https://marketplace.visualstudio.com/items?itemName=Veverke.copilot-reviewer-assistant)
+[![Rating](https://vsmarketplacebadges.dev/rating/Veverke.copilot-reviewer-assistant.svg)](https://marketplace.visualstudio.com/items?itemName=Veverke.copilot-reviewer-assistant&ssr=false#review-details)
 [![Open VSX](https://img.shields.io/open-vsx/v/Veverke/copilot-reviewer-assistant?label=Open%20VSX&logo=vscodium&logoColor=white)](https://open-vsx.org/extension/Veverke/copilot-reviewer-assistant)
+[![Open VSX Downloads](https://img.shields.io/open-vsx/dt/Veverke/copilot-reviewer-assistant?label=Open%20VSX%20Downloads&logo=vscodium&logoColor=white)](https://open-vsx.org/extension/Veverke/copilot-reviewer-assistant)
+[![VS Code](https://img.shields.io/badge/VS%20Code-1.90%2B-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com/updates/v1_90)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue)](LICENSE)
 [![CI](https://github.com/Veverke/CopilotReviewerAssistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Veverke/CopilotReviewerAssistant/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/Veverke/CopilotReviewerAssistant/graph/badge.svg)](https://codecov.io/gh/Veverke/CopilotReviewerAssistant)
-[![License](https://img.shields.io/github/license/Veverke/CopilotReviewerAssistant)](LICENSE)
+[![Sponsor Copilot Reviewer Assistant](https://img.shields.io/badge/%E2%9D%A4%EF%B8%8F%20Sponsor-Copilot%20Reviewer%20Assistant-ea4aaa)](https://github.com/sponsors/veverke)
 
 > **GitHub Copilot leaves review comments you still have to action in the browser. This extension brings all of them into VS Code — reviewed, organised, and resolved without leaving your editor.**
 
