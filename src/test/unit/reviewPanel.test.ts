@@ -565,6 +565,31 @@ describe('ReviewPanel', () => {
     expect(fakeWebview.html).toContain('Exclude continue-on-error stages');
   });
 
+  it('setContent renders the user comments of a comment that carries userReplies', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '',
+          userReplies: ['Do it this way instead', 'Prefer <b>const</b>'],
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'low' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('User comments');
+    expect(fakeWebview.html).toContain('Do it this way instead');
+    expect(fakeWebview.html).toContain('Prefer &lt;b&gt;const&lt;/b&gt;');
+    expect(fakeWebview.html).toContain('<hr/>');
+  });
+
   it('setContent renders the file chip as a link to the matching review comment', () => {
     const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
     panel.setContent(

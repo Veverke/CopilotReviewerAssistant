@@ -20,6 +20,14 @@ export default defineConfig({
         // Interface/type-only files — no executable statements to measure.
         'src/fixApplier.ts',
         'src/workPlanGenerator.ts',
+        // Test infrastructure, not production code. The mock is imported by the
+        // unit tests, so V8 instruments it, and `coverage.include` is matched
+        // against absolute paths with picomatch's `contains: true` — a workspace
+        // checked out under a directory named `src` (e.g. `C:\src\...`) makes
+        // `<root>/__mocks__/vscode.ts` match `src/**/*.ts` too. Left in, its
+        // never-covered functions drag the global functions metric far below
+        // the threshold even though every production module is well covered.
+        '__mocks__/**',
       ],
       reporter: ['text', 'lcov', 'html'],
       // CI enforces these thresholds; the build fails if any drops below 90%.

@@ -110,6 +110,17 @@ describe('stageFiles', () => {
     expect(opts.cwd).toBe('/ws/testrepo');
   });
 
+  it('does nothing when every path is empty or not a string', async () => {
+    const repo = makeRepo('/ws');
+    vi.mocked(vscode.extensions.getExtension).mockReturnValue(
+      makeGitExtension([repo]) as any
+    );
+
+    await stageFiles(['', undefined as any], TEST_OWNER, TEST_REPO);
+
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
   it('throws "Git repository not found" when the git extension is missing', async () => {
     vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined as any);
 

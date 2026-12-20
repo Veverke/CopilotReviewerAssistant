@@ -1355,6 +1355,47 @@ describe('fetchCopilotReviewTitles', () => {
     expect(titles.reviewTitles.size).toBe(0);
     expect(titles.commentTitles.size).toBe(0);
   });
+
+  it('returns empty maps when the request fails at the network level', async () => {
+    // fetchWithRetry retries once on network error — mock both attempts failing
+    vi.useFakeTimers();
+    try {
+      const outputChannel = { appendLine: vi.fn() };
+      vi.mocked(fetch)
+        .mockRejectedValueOnce(new Error('down'))
+        .mockRejectedValueOnce(new Error('still down'));
+
+      const titlesPromise = fetchCopilotReviewTitles('tok', 'o', 'r', 1, [], outputChannel);
+      await vi.advanceTimersByTimeAsync(1100);
+      const titles = await titlesPromise;
+
+      expect(titles.reviewTitles.size).toBe(0);
+      expect(titles.commentTitles.size).toBe(0);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(outputChannel.appendLine).toHaveBeenCalledWith(
+        expect.stringContaining('network error')
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns empty maps when the response body is not valid JSON', async () => {
+    const outputChannel = { appendLine: vi.fn() };
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () => Promise.reject(new SyntaxError('Unexpected token')),
+    } as unknown as Response);
+
+    const titles = await fetchCopilotReviewTitles('tok', 'o', 'r', 1, [], outputChannel);
+
+    expect(titles.reviewTitles.size).toBe(0);
+    expect(titles.commentTitles.size).toBe(0);
+    expect(outputChannel.appendLine).toHaveBeenCalledWith(
+      expect.stringContaining('invalid JSON')
+    );
+  });
 });
 
 // ─── attachReviewTitles ──────────────────────────────────────────────────────

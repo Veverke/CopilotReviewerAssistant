@@ -336,6 +336,38 @@ describe('pickFromOpenPrs', () => {
     expect(items.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
   });
 
+  it('matches the "both" scope for authored and assigned PRs alike', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [
+        makeAuthoredPr(1, 'alice'),
+        makeAuthoredPr(2, 'bob', { assignees: ['alice'] }),
+        makeAuthoredPr(3, 'bob'),
+      ],
+      { filterMode: 'both', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    expect(items.some((i) => i.coordinates?.pullNumber === 1)).toBe(true);
+    expect(items.some((i) => i.coordinates?.pullNumber === 2)).toBe(true);
+    expect(items.some((i) => i.coordinates?.pullNumber === 3)).toBe(false);
+  });
+
+  it('names the "both" scope in the row that restores the configured scope', async () => {
+    vi.mocked(vscode.window.showQuickPick)
+      .mockResolvedValueOnce({ label: '$(list-unordered) Show all open PRs', toggleScope: true } as any)
+      .mockResolvedValueOnce(undefined as any);
+
+    await pickFromOpenPrs(
+      [makeAuthoredPr(1, 'alice'), makeAuthoredPr(2, 'bob')],
+      { filterMode: 'both', currentUser: 'alice' },
+    );
+
+    const allItems: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[1][0] as any[];
+    expect(allItems[0].label).toContain('Show only my PRs (authored or assigned)');
+    expect(allItems[0].description).toBe('1 of 2');
+  });
+
   it('offers no scope row when the filter is "all"', async () => {
     vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
     await pickFromOpenPrs(
