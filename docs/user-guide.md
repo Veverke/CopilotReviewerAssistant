@@ -99,7 +99,7 @@ Once the PR loads, each Copilot review comment appears as a card.
 | Element | Meaning |
 |---|---|
 | Checkbox | Checked = will be included when you click **Apply Selected Fixes** |
-| Review title | Shown above the header when the Copilot review carries a title; every comment of that review shares it |
+| Review title | Shown above the card header: the title parsed from the comment body, otherwise the finding title Copilot lists in its review summary (e.g. *Exclude continue-on-error stages from retry reports*), otherwise the review's own title. Copilot's verdict (`Changes recommended`, `Approval recommended`) is status, never a title |
 | File badge | A link to the matching review comment on GitHub; shows the file the comment targets |
 | `line N` | The line number within that file |
 | `[LOW]` / `[MED]` / `[HIGH]` | Fix complexity. When GitHub Copilot reported its own severity for the comment, that value is used and the badge gets a dashed border |

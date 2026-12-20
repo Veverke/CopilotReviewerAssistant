@@ -254,8 +254,8 @@ export function activate(context: vscode.ExtensionContext) {
 					panel.postLoadingProgress(8, 10, 'Loading PR details…');
 					prDetails = await prDetailsPromise;
 
-					// Attach Copilot review titles (e.g. "Exclude continue-on-error stages ...")
-					// to every comment that belongs to that review. Fails open.
+					// Attach the titles Copilot publishes in its review bodies: the finding
+					// title of every comment it lists, plus any review-level title. Fails open.
 					panel.postLoadingProgress(9, 10, 'Reading review titles…');
 					const reviewTitles = await fetchCopilotReviewTitles(
 						tok, coords.owner, coords.repo, coords.pullNumber, additionalBotLogins, outputChannel

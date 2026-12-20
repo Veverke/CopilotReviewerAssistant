@@ -90,15 +90,67 @@ export function reviewerDisplayName(login: string): string {
  */
 const GENERIC_TITLE_LABELS = new Set([
   'pull request overview',
+  'copilot review overview',
   'pr overview',
   'overview',
   'summary',
   'review summary',
   'review details',
   'reviewed changes',
+  'what changed in this pr',
+  'file summaries',
+  'files not reviewed',
+  'suppressed comments',
+  'comments suppressed',
+  "copilot's findings",
+  'comments',
   'changes',
   'details',
 ]);
+
+/**
+ * Verdicts Copilot renders as the leading heading of its review body
+ * ("### 🟡 Changes recommended"). A verdict states whether the pull request can
+ * be merged — it is a review *status*, not the review's subject — so it must
+ * never become a title. Without this, the verdict heading ends up on every card
+ * of the review.
+ */
+const COPILOT_VERDICT_LABELS = new Set([
+  'approval',
+  'approval recommended',
+  'approve',
+  'approved',
+  'ready to approve',
+  'not ready to approve',
+  'changes recommended',
+  'changes requested',
+  'needs a closer look',
+  'lgtm',
+  'looks good',
+  'no changes needed',
+  'no blocking issues',
+]);
+
+/** Normalises a heading/label so it can be compared as plain words. */
+function titleLabel(raw: string): string {
+  return normaliseTitleText(raw)
+    .replace(/\s*[([{][^)\]}]*[)\]}]?\s*$/, '') // trailing count/qualifier: "Open (3)"
+    .replace(/^[^\p{L}\p{N}]+/u, '')            // leading status emoji: "🟡 Changes recommended"
+    .replace(/[^\p{L}\p{N}]+$/u, '')            // trailing decoration
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * True when a heading/label is one of Copilot's structural section headers or
+ * verdicts rather than a title, e.g. "Pull request overview", "File summaries"
+ * or "🟡 Changes recommended".
+ */
+function isNonTitleLabel(raw: string): boolean {
+  const label = titleLabel(raw);
+  return GENERIC_TITLE_LABELS.has(label) || COPILOT_VERDICT_LABELS.has(label);
+}
 
 /** A markdown heading is only treated as a title when it is reasonably short. */
 const MAX_TITLE_LENGTH = 120;
@@ -162,12 +214,12 @@ function scanLeadingTitle(text: string, allowPlainLine: boolean): LeadingTitle {
     if (!rawTitle) { break; }
 
     const title = normaliseTitleText(rawTitle);
-    if (title.length > 0 && title.length <= MAX_TITLE_LENGTH && !GENERIC_TITLE_LABELS.has(title.toLowerCase())) {
+    if (title.length > 0 && title.length <= MAX_TITLE_LENGTH && !isNonTitleLabel(rawTitle)) {
       const body = lines.slice(index + 1).join('\n').replace(/^(?:[ \t]*\n)+/, '');
       return { title, body };
     }
 
-    // Generic label — keep looking past it.
+    // Generic label or verdict — keep looking past it.
     index++;
     while (index < lines.length && !lines[index].trim()) { index++; }
     scanned++;
@@ -182,7 +234,7 @@ function scanLeadingTitle(text: string, allowPlainLine: boolean): LeadingTitle {
       !candidate.startsWith('#') &&
       !isListOrQuote &&
       !/[.:;,!?]$/.test(candidate) &&
-      !GENERIC_TITLE_LABELS.has(candidate.toLowerCase())
+      !isNonTitleLabel(candidate)
     ) {
       const title = normaliseTitleText(candidate);
       if (title.length > 0 && title.length <= MAX_PLAIN_TITLE_LENGTH) {
@@ -204,12 +256,83 @@ export function extractLeadingTitle(text: string): LeadingTitle {
 }
 
 /**
+ * True when the body opens with one of Copilot's verdict headings — the
+ * "overview-v2" review layout, which looks like:
+ *
+ * ```
+ * <!-- ccr-overview-v2 -->
+ *
+ * ## Copilot review overview
+ *
+ * ### 🟡 Changes recommended
+ * ```
+ *
+ * Such a body carries no review title at all: the only headings it has are a
+ * structural overview header and the verdict.
+ */
+function hasCopilotVerdictHeading(text: string): boolean {
+  let scanned = 0;
+  for (const line of stripLeadingNoise(text).split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) { continue; }
+
+    const heading = /^#{1,6}\s+(.+?)\s*#*$/.exec(trimmed);
+    // Prose or a <details> block arrived before any further heading: no verdict.
+    if (!heading) { return false; }
+
+    const label = titleLabel(heading[1]);
+    if (COPILOT_VERDICT_LABELS.has(label)) { return true; }
+    // A real (non-structural) heading means the body is a titled review.
+    if (!GENERIC_TITLE_LABELS.has(label)) { return false; }
+    if (++scanned > 5) { return false; }
+  }
+  return false;
+}
+
+/**
  * Returns the title of a pull request review body, or undefined when the review
  * has no meaningful leading title (for example it starts with
  * "## Pull request overview"). The body is never modified.
+ *
+ * Copilot's verdict headings ("🟡 Changes recommended") are review *status*
+ * values, not titles, so a body that leads with one yields undefined — otherwise
+ * the same verdict would be shown on every card of that review.
  */
 export function extractReviewTitle(body: string | null | undefined): string | undefined {
-  return scanLeadingTitle(body ?? '', true).title;
+  const text = body ?? '';
+  if (hasCopilotVerdictHeading(text)) { return undefined; }
+  return scanLeadingTitle(text, true).title;
+}
+
+/**
+ * Extracts the per-finding titles Copilot lists in its review body.
+ *
+ * Every finding Copilot posts as an inline comment is also listed in the review
+ * body as a link to that comment (`#discussion_r<comment id>`):
+ *
+ * ```
+ * - [Exclude continue-on-error stages from retry reports](…/pull/3899#discussion_r123456) · New
+ * ```
+ *
+ * The link text is the finding's title — the title a reader expects to see on the
+ * matching card. Inline comment bodies of that layout carry no heading of their
+ * own, so this list is the only source of a per-comment title.
+ *
+ * Findings Copilot only reported inside the body (suppressed comments) have no
+ * comment id and are skipped.
+ */
+export function extractFindingTitles(body: string | null | undefined): Map<number, string> {
+  const titles = new Map<number, string>();
+  const text = (body ?? '').replace(/\r\n/g, '\n');
+
+  for (const match of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]*#discussion_r(\d+))\)/g)) {
+    const commentId = Number.parseInt(match[3], 10);
+    const title = normaliseTitleText(match[1]);
+    if (!Number.isFinite(commentId) || commentId <= 0 || title.length === 0) { continue; }
+    if (!titles.has(commentId)) { titles.set(commentId, title); }
+  }
+
+  return titles;
 }
 
 /**
@@ -636,14 +759,28 @@ export async function fetchHasCopilotReview(
 
 // ─── Copilot review titles ────────────────────────────────────────────────────
 
+export interface CopilotReviewTitles {
+  /**
+   * Review id → title parsed from the review body itself. Empty for Copilot's
+   * "overview-v2" reviews, whose only heading is a verdict.
+   */
+  reviewTitles: Map<number, string>;
+  /**
+   * Review comment id → title of the finding Copilot lists for that comment in
+   * the review body (e.g. "Exclude continue-on-error stages from retry reports").
+   */
+  commentTitles: Map<number, string>;
+}
+
 /**
- * Fetches the Copilot reviews of a PR and maps each review id to the title
- * parsed from its body (when the body carries a title).
+ * Fetches the Copilot reviews of a PR and collects the titles found in their
+ * bodies: an optional review-level title plus the per-finding titles Copilot
+ * lists for the inline comments it posted.
  *
- * Inline review comments reference their review through `pull_request_review_id`;
- * the caller can therefore attach a review title to every comment of that
- * review. Fails open (returns an empty map) so a missing title never prevents
- * the comments from being shown.
+ * Inline review comments reference their review through `pull_request_review_id`
+ * and are listed in the review body by their own id, so the caller can attach
+ * either title to the matching comment. Fails open (returns empty maps) so a
+ * missing title never prevents the comments from being shown.
  */
 export async function fetchCopilotReviewTitles(
   token: string,
@@ -652,8 +789,8 @@ export async function fetchCopilotReviewTitles(
   pullNumber: number,
   additionalBotLogins: readonly string[] = [],
   outputChannel?: { appendLine(value: string): void }
-): Promise<Map<number, string>> {
-  const titles = new Map<number, string>();
+): Promise<CopilotReviewTitles> {
+  const titles: CopilotReviewTitles = { reviewTitles: new Map(), commentTitles: new Map() };
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/reviews?per_page=100`;
 
   let response: Response;
@@ -686,28 +823,45 @@ export async function fetchCopilotReviewTitles(
   for (const review of reviews) {
     if (typeof review.id !== 'number') { continue; }
     if (!isCopilotBot(review.user?.login ?? '', additionalBotLogins)) { continue; }
-    const title = extractReviewTitle(review.body);
-    if (title) { titles.set(review.id, title); }
+
+    const reviewTitle = extractReviewTitle(review.body);
+    if (reviewTitle) { titles.reviewTitles.set(review.id, reviewTitle); }
+
+    for (const [commentId, findingTitle] of extractFindingTitles(review.body)) {
+      if (!titles.commentTitles.has(commentId)) { titles.commentTitles.set(commentId, findingTitle); }
+    }
   }
 
-  outputChannel?.appendLine(`[githubApi] fetchCopilotReviewTitles: ${titles.size} title(s) found across ${reviews.length} review(s)`);
+  outputChannel?.appendLine(
+    `[githubApi] fetchCopilotReviewTitles: ${titles.reviewTitles.size} review title(s), ` +
+    `${titles.commentTitles.size} finding title(s) across ${reviews.length} review(s)`
+  );
   return titles;
 }
 
 /**
- * Attaches a review-level title to every comment that belongs to that review
- * and does not already carry its own title. Mutates `comments` in place.
+ * Attaches the titles parsed from the Copilot review bodies to every comment
+ * that does not already carry its own title. Mutates `comments` in place.
  *
- * Comment-level titles (parsed from the comment body) always win over the
- * title of the parent review.
+ * Precedence: a title parsed from the comment body wins, then the finding title
+ * Copilot lists for that exact comment in the review body, then the title of the
+ * parent review.
  */
 export function attachReviewTitles(
   comments: ReviewComment[],
-  reviewTitles: ReadonlyMap<number, string>
+  titles: CopilotReviewTitles
 ): void {
   for (const comment of comments) {
-    if (comment.title || comment.reviewId === undefined) { continue; }
-    const reviewTitle = reviewTitles.get(comment.reviewId);
+    if (comment.title) { continue; }
+
+    const findingTitle = titles.commentTitles.get(comment.id);
+    if (findingTitle) {
+      comment.title = findingTitle;
+      continue;
+    }
+
+    if (comment.reviewId === undefined) { continue; }
+    const reviewTitle = titles.reviewTitles.get(comment.reviewId);
     if (reviewTitle) { comment.title = reviewTitle; }
   }
 }

@@ -24,6 +24,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ### Fixed
 
 - Only a single PR appeared in the picker: PRs without an open Copilot review were dropped, and the previous default filter (`"assigned"`) hid PRs the user had neither authored nor been assigned to.
+- Every card showed **"Changes recommended"** as its title. Copilot's current review summary opens with a verdict heading (`### 🟡 Changes recommended`) that was being parsed as the review title, so the same status landed on every comment of the review. A verdict is now treated as status, never as a title, and each card shows the finding title Copilot lists for that comment in the review summary (e.g. *Exclude continue-on-error stages from retry reports*).
 
 ## [1.0.0] — 2026-04-30
 

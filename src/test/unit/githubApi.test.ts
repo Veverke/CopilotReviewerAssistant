@@ -41,9 +41,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   attachReviewTitles,
+  extractFindingTitles,
   extractLeadingTitle,
   extractReviewTitle,
   fetchCopilotComments,
+  fetchCopilotReviewTitles,
   fetchCurrentUser,
   fetchHasCopilotReview,
   fetchOpenPullRequests,
@@ -53,7 +55,7 @@ import {
   postReplyComment,
   resolveReviewThread,
 } from '../../githubApi';
-import type { ReviewComment } from '../../githubApi';
+import type { CopilotReviewTitles, ReviewComment } from '../../githubApi';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -1134,6 +1136,107 @@ describe('extractReviewTitle', () => {
     extractReviewTitle(body);
     expect(body).toBe('### Title\n\nBody');
   });
+
+  it('returns a real leading heading as the review title', () => {
+    const body = '### Exclude continue-on-error stages from retry reports\n\nBody';
+    expect(extractReviewTitle(body)).toBe('Exclude continue-on-error stages from retry reports');
+  });
+
+  it('never treats a Copilot overview-v2 verdict heading as a review title', () => {
+    const body = [
+      '<!-- ccr-overview-v2 -->',
+      '',
+      '### 🟡 Changes recommended',
+      '',
+      'Two moderate active findings remain in the workflow scripts.',
+      '',
+      '<details open>',
+      '<summary><strong>2 open issues</strong></summary>',
+      '</details>',
+    ].join('\n');
+
+    expect(extractReviewTitle(body)).toBeUndefined();
+  });
+
+  it('never treats a verdict that follows the Copilot review overview heading as a title', () => {
+    const body = [
+      '<!-- ccr-overview-v2 -->',
+      '',
+      '## Copilot review overview',
+      '',
+      '### 🟡 Changes recommended',
+      '',
+      'Critical response-bounding defects remain.',
+    ].join('\n');
+
+    expect(extractReviewTitle(body)).toBeUndefined();
+  });
+
+  it.each([
+    '### 🟢 Approval recommended',
+    '### 🔵 Needs a closer look',
+    '### ✅ Approval recommended',
+    '**Changes recommended**',
+    '## Changes requested',
+  ])('never treats the verdict %s as a title', (heading) => {
+    expect(extractReviewTitle(`${heading}\n\nSome prose here.`)).toBeUndefined();
+  });
+});
+
+// ─── extractFindingTitles ────────────────────────────────────────────────────
+
+describe('extractFindingTitles', () => {
+  it('maps every listed finding to the review comment it links to', () => {
+    const body = [
+      '<!-- ccr-overview-v2 -->',
+      '',
+      '### 🟡 Changes recommended',
+      '',
+      '<details open>',
+      '<summary><strong>2 open issues</strong></summary>',
+      '',
+      '- <picture><source srcset="medium-v2-light.svg"></picture> [Reject missing request-map builders](https://github.com/o/r/pull/1#discussion_r4470912506) · New',
+      '- [Extend the AST guard to all rebuild paths](#discussion_r4470912596) · New',
+      '</details>',
+    ].join('\n');
+
+    const titles = extractFindingTitles(body);
+
+    expect(titles.get(4470912506)).toBe('Reject missing request-map builders');
+    expect(titles.get(4470912596)).toBe('Extend the AST guard to all rebuild paths');
+    expect(titles.size).toBe(2);
+  });
+
+  it('ignores suppressed findings, which carry no discussion link', () => {
+    const body = [
+      '### Suppressed comments (1)',
+      '',
+      '**scripts/retry-report.sh:42**',
+      '',
+      'The stage should be skipped when it sets continue-on-error.',
+    ].join('\n');
+
+    expect(extractFindingTitles(body).size).toBe(0);
+  });
+
+  it('ignores links that do not target a discussion comment', () => {
+    expect(extractFindingTitles('See [the docs](https://example.com/docs#discussion) for details.').size).toBe(0);
+  });
+
+  it('returns an empty map for empty, null and undefined bodies', () => {
+    expect(extractFindingTitles('').size).toBe(0);
+    expect(extractFindingTitles(null).size).toBe(0);
+    expect(extractFindingTitles(undefined).size).toBe(0);
+  });
+
+  it('keeps the first title when a comment is listed twice', () => {
+    const body = [
+      '- [First title](https://github.com/o/r/pull/1#discussion_r1)',
+      '- [Second title](https://github.com/o/r/pull/1#discussion_r1)',
+    ].join('\n');
+
+    expect(extractFindingTitles(body).get(1)).toBe('First title');
+  });
 });
 
 // ─── parseCopilotSeverity ────────────────────────────────────────────────────
@@ -1189,6 +1292,71 @@ describe('fetchCopilotComments metadata', () => {
   });
 });
 
+// ─── fetchCopilotReviewTitles ────────────────────────────────────────────────
+
+describe('fetchCopilotReviewTitles', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const botLogin = 'copilot-pull-request-reviewer[bot]';
+
+  function makeReview(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: 55,
+      user: { login: botLogin },
+      state: 'COMMENTED',
+      body: '',
+      ...overrides,
+    };
+  }
+
+  it('collects the per-finding titles and never the verdict heading', async () => {
+    const body = [
+      '<!-- ccr-overview-v2 -->',
+      '',
+      '### 🟡 Changes recommended',
+      '',
+      '- [Exclude continue-on-error stages from retry reports](https://github.com/o/r/pull/1#discussion_r1001) · New',
+    ].join('\n');
+    vi.mocked(fetch).mockResolvedValueOnce(makeResponse([makeReview({ body })]));
+
+    const titles = await fetchCopilotReviewTitles('tok', 'o', 'r', 1);
+
+    expect(titles.commentTitles.get(1001)).toBe('Exclude continue-on-error stages from retry reports');
+    expect(titles.reviewTitles.size).toBe(0);
+  });
+
+  it('keeps a review-level title for legacy review bodies', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      makeResponse([makeReview({ id: 9, state: 'CHANGES_REQUESTED', body: '### Skip continue-on-error stages\n\nBody' })])
+    );
+
+    const titles = await fetchCopilotReviewTitles('tok', 'o', 'r', 1);
+
+    expect(titles.reviewTitles.get(9)).toBe('Skip continue-on-error stages');
+  });
+
+  it('ignores reviews written by other users', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      makeResponse([makeReview({ user: { login: 'human-dev' }, body: '### Human title\n\n- [T](https://github.com/o/r/pull/1#discussion_r7)' })])
+    );
+
+    const titles = await fetchCopilotReviewTitles('tok', 'o', 'r', 1);
+
+    expect(titles.reviewTitles.size).toBe(0);
+    expect(titles.commentTitles.size).toBe(0);
+  });
+
+  it('returns empty maps when GitHub responds with an error', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(makeResponse({}, 403));
+
+    const titles = await fetchCopilotReviewTitles('tok', 'o', 'r', 1);
+
+    expect(titles.reviewTitles.size).toBe(0);
+    expect(titles.commentTitles.size).toBe(0);
+  });
+});
+
 // ─── attachReviewTitles ──────────────────────────────────────────────────────
 
 describe('attachReviewTitles', () => {
@@ -1205,22 +1373,51 @@ describe('attachReviewTitles', () => {
     };
   }
 
+  function makeTitles(
+    reviewTitles: Array<[number, string]> = [],
+    commentTitles: Array<[number, string]> = []
+  ): CopilotReviewTitles {
+    return { reviewTitles: new Map(reviewTitles), commentTitles: new Map(commentTitles) };
+  }
+
   it('attaches the review title to every comment of that review', () => {
     const comments = [
       makeReviewComment({ id: 1, reviewId: 10 }),
       makeReviewComment({ id: 2, reviewId: 10 }),
     ];
 
-    attachReviewTitles(comments, new Map([[10, 'Exclude continue-on-error stages']]));
+    attachReviewTitles(comments, makeTitles([[10, 'Exclude continue-on-error stages']]));
 
     expect(comments[0].title).toBe('Exclude continue-on-error stages');
     expect(comments[1].title).toBe('Exclude continue-on-error stages');
   });
 
-  it('does not overwrite a comment-level title', () => {
-    const comments = [makeReviewComment({ reviewId: 10, title: 'Comment title' })];
+  it('prefers the finding title listed for the comment over the review title', () => {
+    const comments = [makeReviewComment({ id: 1001, reviewId: 10 })];
 
-    attachReviewTitles(comments, new Map([[10, 'Review title']]));
+    attachReviewTitles(
+      comments,
+      makeTitles([[10, 'Changes recommended']], [[1001, 'Exclude continue-on-error stages from retry reports']])
+    );
+
+    expect(comments[0].title).toBe('Exclude continue-on-error stages from retry reports');
+  });
+
+  it('does not attach a finding title that belongs to another comment', () => {
+    const comments = [makeReviewComment({ id: 1, reviewId: 10 })];
+
+    attachReviewTitles(comments, makeTitles([], [[1001, 'Some other finding']]));
+
+    expect(comments[0].title).toBeUndefined();
+  });
+
+  it('does not overwrite a comment-level title', () => {
+    const comments = [makeReviewComment({ id: 1001, reviewId: 10, title: 'Comment title' })];
+
+    attachReviewTitles(
+      comments,
+      makeTitles([[10, 'Review title']], [[1001, 'Finding title']])
+    );
 
     expect(comments[0].title).toBe('Comment title');
   });
@@ -1228,7 +1425,7 @@ describe('attachReviewTitles', () => {
   it('leaves comments without a review id untouched', () => {
     const comments = [makeReviewComment()];
 
-    attachReviewTitles(comments, new Map([[10, 'Review title']]));
+    attachReviewTitles(comments, makeTitles([[10, 'Review title']]));
 
     expect(comments[0].title).toBeUndefined();
   });
@@ -1236,7 +1433,7 @@ describe('attachReviewTitles', () => {
   it('leaves comments untouched when the review carries no title', () => {
     const comments = [makeReviewComment({ reviewId: 10 })];
 
-    attachReviewTitles(comments, new Map());
+    attachReviewTitles(comments, makeTitles());
 
     expect(comments[0].title).toBeUndefined();
   });
@@ -1247,7 +1444,7 @@ describe('attachReviewTitles', () => {
       makeReviewComment({ id: 2, reviewId: 20 }),
     ];
 
-    attachReviewTitles(comments, new Map([[10, 'Only this one']]));
+    attachReviewTitles(comments, makeTitles([[10, 'Only this one']]));
 
     expect(comments[0].title).toBe('Only this one');
     expect(comments[1].title).toBeUndefined();

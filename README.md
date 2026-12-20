@@ -39,7 +39,7 @@ That is a solid starting point. But several things remain unresolved once the re
 
 1. **Open the panel** via the Command Palette: `Copilot Reviewer: Open PR Copilot Reviews Panel`.
 2. The extension scans your workspace's git remotes and lists the open PRs **you created** — drafts included — across those repositories. The first rows of the picker let you widen the list to every open PR (`Show all open PRs`) or hide drafts. Pick one from the list, or paste a URL directly.
-3. The panel loads every pending Copilot comment as a numbered card. Each card shows the review title (when Copilot provided one), the file path (linked to the comment on GitHub), line number, complexity tag, how long ago the review was left, the reviewer's comment, and a link back to GitHub.
+3. The panel loads every pending Copilot comment as a numbered card. Each card shows the finding's title (the one Copilot lists for it in its review summary), the file path (linked to the comment on GitHub), line number, complexity tag, how long ago the review was left, the reviewer's comment, and a link back to GitHub.
 4. Review the cards. Uncheck any you want to skip. Optionally group by file, complexity, or date.
 5. Click **Apply Fixes**. The extension opens VS Code Copilot Chat with a structured prompt containing every selected comment. An overlay blocks the panel while you work through the fixes in Chat.
 6. Once you are satisfied with the changes, dismiss the overlay. Click **Push & Mark Resolved**.
@@ -52,7 +52,7 @@ That is a solid starting point. But several things remain unresolved once the re
 - **Smart PR picker** — starts with the open PRs **you created** (drafts included) from all detected git remotes, with one-click **Show all open PRs** and **Hide drafts / Show drafts** rows. `prFilter` changes the starting scope (`created`, `both`, `assigned`, or `all`).
 - **Unified card view** — every pending Copilot comment in one place: file, line, comment body, reviewer.
 - **Complexity tagging** — each card is classified as LOW, MED, or HIGH from the diff hunk size and comment content (architectural signals, cross-cutting scope, async patterns, etc.). When GitHub Copilot reports its own severity (`copilot_code_review_severity`), that value wins and the badge gets a dashed border.
-- **Review titles and timestamps** — when a Copilot review carries a title, every comment of that review shows it; each card also shows a relative time such as `30m ago`.
+- **Review titles and timestamps** — each card shows the title Copilot lists for that finding (falling back to the review's own title when the comment body carries one); Copilot's verdict (`Changes recommended`, `Approval recommended`) is treated as status, never as a title. Each card also shows a relative time such as `30m ago`.
 - **Group by file, complexity or date** — collapse and expand groups; Collapse All / Expand All toggle.
 - **Reviewer filter** — when a PR has comments from multiple reviewers, filter cards by reviewer.
 - **Selective apply** — check or uncheck individual cards; select/deselect all at once.

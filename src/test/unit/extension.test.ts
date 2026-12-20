@@ -19,6 +19,7 @@ vi.mock('vscode', () => ({
 vi.mock('../../auth', () => ({ getGitHubToken: vi.fn() }));
 vi.mock('../../prInput', () => ({ promptForPrUrl: vi.fn(), parsePrUrl: vi.fn(), pickFromOpenPrs: vi.fn() }));
 vi.mock('../../githubApi', () => ({
+  attachReviewTitles: vi.fn(),
   fetchCopilotComments: vi.fn(),
   fetchCopilotReviewTitles: vi.fn(),
   fetchCurrentUser: vi.fn(),
