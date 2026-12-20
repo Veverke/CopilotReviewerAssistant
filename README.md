@@ -38,7 +38,7 @@ That is a solid starting point. But several things remain unresolved once the re
 ## How it works
 
 1. **Open the panel** via the Command Palette: `Copilot Reviewer: Open PR Copilot Reviews Panel`.
-2. The extension scans your workspace's git remotes and lists **every** open PR, drafts included — use the first row of the picker to hide drafts if you don't want them. Pick one from the list, or paste a URL directly.
+2. The extension scans your workspace's git remotes and lists the open PRs **you created** — drafts included — across those repositories. The first rows of the picker let you widen the list to every open PR (`Show all open PRs`) or hide drafts. Pick one from the list, or paste a URL directly.
 3. The panel loads every pending Copilot comment as a numbered card. Each card shows the review title (when Copilot provided one), the file path (linked to the comment on GitHub), line number, complexity tag, how long ago the review was left, the reviewer's comment, and a link back to GitHub.
 4. Review the cards. Uncheck any you want to skip. Optionally group by file, complexity, or date.
 5. Click **Apply Fixes**. The extension opens VS Code Copilot Chat with a structured prompt containing every selected comment. An overlay blocks the panel while you work through the fixes in Chat.
@@ -49,7 +49,7 @@ That is a solid starting point. But several things remain unresolved once the re
 
 ### Panel and triage
 
-- **Smart PR picker** — automatically lists every open PR from all detected git remotes, drafts included, with a one-click **Hide drafts / Show drafts** toggle. `prFilter` can still narrow the list to PRs you created or are assigned to.
+- **Smart PR picker** — starts with the open PRs **you created** (drafts included) from all detected git remotes, with one-click **Show all open PRs** and **Hide drafts / Show drafts** rows. `prFilter` changes the starting scope (`created`, `both`, `assigned`, or `all`).
 - **Unified card view** — every pending Copilot comment in one place: file, line, comment body, reviewer.
 - **Complexity tagging** — each card is classified as LOW, MED, or HIGH from the diff hunk size and comment content (architectural signals, cross-cutting scope, async patterns, etc.). When GitHub Copilot reports its own severity (`copilot_code_review_severity`), that value wins and the badge gets a dashed border.
 - **Review titles and timestamps** — when a Copilot review carries a title, every comment of that review shows it; each card also shows a relative time such as `30m ago`.
@@ -89,7 +89,7 @@ That is a solid starting point. But several things remain unresolved once the re
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `copilotReviewer.prFilter` | `string` | `"all"` | Which open PRs to show: `"all"` (default — every open PR, drafts included), `"both"` (PRs you authored or are assigned to), `"created"` (PRs you authored), or `"assigned"` (PRs you are assigned to). PRs are listed whether or not they have Copilot review comments; drafts can be shown or hidden from the picker. |
+| `copilotReviewer.prFilter` | `string` | `"created"` | Starting scope of the PR picker: `"created"` (default — only PRs you authored), `"both"` (PRs you authored or are assigned to), `"assigned"` (PRs you are assigned to), or `"all"` (every open PR, drafts included). The picker always offers a row to widen the list to every open PR, and PRs are listed whether or not they have Copilot review comments; drafts can be shown or hidden from the picker. |
 | `copilotReviewer.additionalBotLogins` | `string[]` | `[]` | Extra GitHub login names to treat as trusted Copilot bot accounts. Exact names only — no wildcards. Useful if your organisation uses a custom bot alongside the standard `copilot-pull-request-reviewer[bot]`. |
 | `copilotReviewer.preFillFromClipboard` | `boolean` | `false` | When enabled, pre-populates the PR URL input box with clipboard contents if they match a GitHub pull request URL. |
 

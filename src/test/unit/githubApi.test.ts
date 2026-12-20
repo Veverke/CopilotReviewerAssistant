@@ -651,8 +651,17 @@ describe('fetchOpenPullRequests', () => {
     vi.mocked(fetch).mockResolvedValueOnce(makeResponse([makePrItem(1), makePrItem(2)]));
     const prs = await fetchOpenPullRequests('tok', 'o', 'r');
     expect(prs).toHaveLength(2);
-    expect(prs[0]).toEqual({ owner: 'o', repo: 'r', pullNumber: 1, title: 'PR 1', htmlUrl: 'https://github.com/o/r/pull/1', isDraft: false });
-    expect(prs[1]).toEqual({ owner: 'o', repo: 'r', pullNumber: 2, title: 'PR 2', htmlUrl: 'https://github.com/o/r/pull/2', isDraft: false });
+    expect(prs[0]).toEqual({ owner: 'o', repo: 'r', pullNumber: 1, title: 'PR 1', htmlUrl: 'https://github.com/o/r/pull/1', isDraft: false, author: 'author', assignees: [] });
+    expect(prs[1]).toEqual({ owner: 'o', repo: 'r', pullNumber: 2, title: 'PR 2', htmlUrl: 'https://github.com/o/r/pull/2', isDraft: false, author: 'author', assignees: [] });
+  });
+
+  it('keeps the author and assignee logins used by the picker scope filter', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      makeResponse([makePrItem(1, 'alice', ['bob', 'carol'])])
+    );
+    const prs = await fetchOpenPullRequests('tok', 'o', 'r');
+    expect(prs[0].author).toBe('alice');
+    expect(prs[0].assignees).toEqual(['bob', 'carol']);
   });
 
   it('marks draft PRs with isDraft: true', async () => {

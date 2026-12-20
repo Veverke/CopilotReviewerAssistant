@@ -69,19 +69,19 @@
         "copilotReviewer.prFilter": {
           "type": "string",
           "enum": [
-            "all",
-            "both",
             "created",
-            "assigned"
+            "both",
+            "assigned",
+            "all"
           ],
           "enumDescriptions": [
-            "Show every open PR in the workspace repositories, including drafts (default).",
+            "Show only open PRs you created — drafts included (default). The picker offers a row to widen the list to every open PR.",
             "Show open PRs you authored or are assigned to.",
-            "Show only open PRs you created.",
-            "Show only open PRs you are assigned to."
+            "Show only open PRs you are assigned to.",
+            "Show every open PR in the workspace repositories, including drafts."
           ],
-          "default": "all",
-          "description": "Controls which open pull requests are shown in the PR picker. Every matching PR is listed, with or without Copilot review comments; drafts can be shown or hidden directly from the picker."
+          "default": "created",
+          "description": "Controls which open pull requests are shown in the PR picker. Every matching PR is listed, with or without Copilot review comments; drafts can be shown or hidden directly from the picker, and a picker row always offers every open PR when the filter narrows the list."
         }
       }
     }

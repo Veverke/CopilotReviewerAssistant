@@ -99,11 +99,13 @@ export function activate(context: vscode.ExtensionContext) {
 			.get<string[]>('additionalBotLogins') ?? [];
 		const prFilterMode: PrFilterMode = vscode.workspace
 			.getConfiguration('copilotReviewer')
-			.get<PrFilterMode>('prFilter') ?? 'all';
+			.get<PrFilterMode>('prFilter') ?? 'created';
 
-		async function fetchPrsForAllRepos(tok: string, user: string | undefined): Promise<import('./githubApi').OpenPr[]> {
+		// Every open PR is fetched so the picker can widen from the configured
+		// scope to the whole list without a second round-trip.
+		async function fetchPrsForAllRepos(tok: string): Promise<import('./githubApi').OpenPr[]> {
 			const settled = await Promise.allSettled(
-				allRepos.map(({ owner, repo }) => fetchOpenPullRequests(tok, owner, repo, user, prFilterMode))
+				allRepos.map(({ owner, repo }) => fetchOpenPullRequests(tok, owner, repo))
 			);
 			const prs: import('./githubApi').OpenPr[] = [];
 			let firstAccessError: string | undefined;
@@ -131,7 +133,7 @@ export function activate(context: vscode.ExtensionContext) {
 					for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
 						progress.report({ message: attempt === 1 ? 'Fetching open PRs…' : `Fetching open PRs… (attempt ${attempt}/${MAX_ATTEMPTS})` });
 						outputChannel.appendLine(`[auth] Fetching PRs with initial token (attempt ${attempt}/${MAX_ATTEMPTS})`);
-						openPrs = await fetchPrsForAllRepos(token, currentUser ?? undefined);
+						openPrs = await fetchPrsForAllRepos(token);
 						if (openPrs.length > 0) { break; }
 						if (attempt < MAX_ATTEMPTS) {
 							outputChannel.appendLine(`[auth] PR fetch returned 0 — waiting 2s before retry`);
@@ -140,7 +142,7 @@ export function activate(context: vscode.ExtensionContext) {
 					}
 
 					progress.report({ message: 'Preparing PR list…' });
-					outputChannel.appendLine(`[auth] PR fetch succeeded — ${openPrs.length} PR(s) available`);
+					outputChannel.appendLine(`[auth] PR fetch succeeded — ${openPrs.length} PR(s) available (scope=${prFilterMode}, user=${currentUser ?? 'unknown'})`);
 				}
 			);
 		} catch (err: unknown) {
@@ -163,9 +165,10 @@ export function activate(context: vscode.ExtensionContext) {
 				if (refreshed) {
 					token = refreshed;
 					const newUser = await fetchCurrentUser(token);
+					currentUser = newUser;
 					outputChannel.appendLine(`[auth] Post-refresh user => ${newUser ?? '(null)'}`);
 					try {
-						openPrs = await fetchPrsForAllRepos(token, newUser ?? undefined);
+						openPrs = await fetchPrsForAllRepos(token);
 						outputChannel.appendLine(`[auth] Post-refresh PR fetch => ${openPrs.length} PR(s)`);
 					} catch (retryErr: unknown) {
 						outputChannel.appendLine(`[auth] Post-refresh PR fetch threw: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`);
@@ -179,8 +182,9 @@ export function activate(context: vscode.ExtensionContext) {
 						outputChannel.appendLine('[auth] promptForAlternateAuth returned a token — retrying PR fetch');
 						token = newPat;
 						const newUser = await fetchCurrentUser(token);
+						currentUser = newUser;
 						try {
-							openPrs = await fetchPrsForAllRepos(token, newUser ?? undefined);
+							openPrs = await fetchPrsForAllRepos(token);
 							outputChannel.appendLine(`[auth] Post-alternate PR fetch => ${openPrs.length} PR(s)`);
 						} catch (retryErr: unknown) {
 							outputChannel.appendLine(`[auth] Post-alternate PR fetch threw: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`);
@@ -197,7 +201,11 @@ export function activate(context: vscode.ExtensionContext) {
 			// non-access errors also fall through silently
 		}
 
-		const prCoordinates = await pickFromOpenPrs(openPrs);
+		// The picker starts at the configured scope and can widen to every open PR.
+		const prCoordinates = await pickFromOpenPrs(openPrs, {
+			filterMode: prFilterMode,
+			currentUser: currentUser ?? undefined,
+		});
 		if (!prCoordinates) {
 			return;
 		}

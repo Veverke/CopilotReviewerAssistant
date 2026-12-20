@@ -50,16 +50,24 @@ Open the Command Palette and run **Copilot Reviewer: Clear Stored GitHub Authent
 
 ## Selecting a Pull Request
 
-After authentication, the extension fetches every open PR in the workspace's GitHub repositories — drafts included — and lists them all, whether or not they already have Copilot review comments. When drafts exist, the first row of the picker toggles them; selecting it re-opens the list with drafts hidden (or shown again).
+After authentication, the extension fetches the open PRs of the workspace's GitHub repositories and lists them starting with the scope selected by `copilotReviewer.prFilter` — by default only the PRs **you created**, drafts included. Two optional rows sit on top of the list:
 
-**Example — PR picker with drafts shown:**
-```
-$(eye-closed) Hide drafts                3 draft PRs shown
+| Row | Meaning |
+|---|---|
+| `$(list-unordered) Show all open PRs` | Every open PR in the repository (or repositories) that the current scope hides. Selecting it re-opens the picker with the full list; the row then reads `$(filter) Show only my PRs` and narrows the list again. |
+| `$(eye-closed) Hide drafts` / `$(eye) Show drafts` | Hides or shows draft PRs inside the current scope. |
 
-#42 — Refactor authentication middleware
-#38 — Fix null-pointer in payment processor
-#37 — WIP: split payment service
+**Example — PR picker scoped to your own PRs:**
 ```
+$(eye-closed) Hide drafts                 4 draft PRs shown
+$(list-unordered) Show all open PRs      194 PRs hidden
+
+#3899 — Add a failure report step to the charts validation
+#3883 — [XLR-54989] [rc_2.96.0] Support smooth Postgres upgrades
+#3872 — Improve diagnostics/troubleshooting in failed deployments
+```
+
+Set `copilotReviewer.prFilter` to `"both"` (authored or assigned), `"assigned"`, or `"all"` if you want the picker to start wider.
 
 Select a PR from the list. If no open PRs are found automatically, an input box appears for you to paste any PR URL:
 
@@ -166,7 +174,7 @@ Open **Settings** (`Ctrl+,`) and search for `copilotReviewer`.
 |---|---|---|---|
 | `copilotReviewer.additionalBotLogins` | `string[]` | `[]` | Extra GitHub login names to treat as Copilot bot accounts. Useful for custom org bots that leave review comments alongside the standard bot. Exact names only — no wildcards. **Example:** `["my-org-bot"]` |
 | `copilotReviewer.preFillFromClipboard` | `boolean` | `false` | Pre-populate the PR URL input box from the clipboard when a GitHub PR URL is detected. |
-| `copilotReviewer.prFilter` | `"all"` / `"both"` / `"created"` / `"assigned"` | `"all"` | Controls which open PRs appear in the picker. `"all"` (default) shows every open PR, drafts included; `"both"` shows PRs you authored or are assigned to; `"created"` shows only your authored PRs; `"assigned"` shows only assigned PRs. Drafts can always be shown or hidden from the picker. |
+| `copilotReviewer.prFilter` | `"created"` / `"both"` / `"assigned"` / `"all"` | `"created"` | Starting scope of the picker. `"created"` (default) shows only PRs you authored; `"both"` shows PRs you authored or are assigned to; `"assigned"` shows only assigned PRs; `"all"` shows every open PR. Drafts can always be shown or hidden from the picker, and the picker always offers a **Show all open PRs** row when the scope hides PRs. |
 
 ---
 
@@ -188,7 +196,7 @@ Open **Settings** (`Ctrl+,`) and search for `copilotReviewer`.
 
 | Symptom | Resolution |
 |---|---|
-| No PRs appear in the picker | Ensure the workspace is a git repo with a GitHub remote named `origin`, and that at least one open PR exists. If the list looks incomplete, check the `copilotReviewer.prFilter` setting (it defaults to `"all"`). |
+| No PRs appear in the picker | Ensure the workspace is a git repo with a GitHub remote named `origin`, and that at least one open PR exists. If the list looks incomplete, check the `copilotReviewer.prFilter` setting (it defaults to `"created"`) — pick **Show all open PRs** in the picker or set the filter to `"all"` to list everything. |
 | "Repository not found / Access denied" | The PR belongs to a different account. Use **Sign in with Browser** or **Enter PAT** when prompted. |
 | Card shows "File not found locally" | Check out the correct branch, or the file may have been renamed/moved. |
 | Fix looks wrong after applying | Review the diff in Source Control. Retry the card or fix manually — the extension does not overwrite your manual edits until you click Apply again. |

@@ -467,7 +467,8 @@ export async function fetchPrState(
 
 /**
  * Author/assignee filter for the PR picker.
- * `all` (default) lists every open PR, drafts included.
+ * `all` lists every open PR, drafts included. The `copilotReviewer.prFilter`
+ * setting defaults to `created` so the picker starts with your own PRs.
  */
 export type PrFilterMode = 'all' | 'both' | 'created' | 'assigned';
 
@@ -479,6 +480,10 @@ export interface OpenPr {
   htmlUrl: string;
   /** True when the pull request is a GitHub draft (`draft: true`). */
   isDraft?: boolean;
+  /** Login of the PR author (`user.login`), used by the picker's scope filter. */
+  author?: string;
+  /** Logins of the users assigned to the PR, used by the picker's scope filter. */
+  assignees?: string[];
 }
 
 interface GitHubPrListItem {
@@ -512,10 +517,11 @@ export async function fetchCurrentUser(token: string): Promise<string | null> {
  * Fetches every open pull request of a repository.
  *
  * The list endpoint is paginated (100 PRs per page) and every page is followed,
- * so a busy repository returns *all* of its open PRs. Drafts are included —
- * the PR picker decides whether to hide them. `filterMode: 'all'` (the default)
- * skips the author/assignee filter entirely; `'created'`, `'assigned'` and
- * `'both'` keep the historical behaviour.
+ * so a busy repository returns *all* of its open PRs. Drafts are included, and
+ * each entry keeps its author/assignee logins so the PR picker can narrow the
+ * list to the signed-in user without a second request. `filterMode: 'all'`
+ * (the default) skips the author/assignee filter entirely; `'created'`,
+ * `'assigned'` and `'both'` keep the historical behaviour.
  */
 export async function fetchOpenPullRequests(
   token: string,
@@ -580,6 +586,8 @@ export async function fetchOpenPullRequests(
     title: pr.title,
     htmlUrl: pr.html_url,
     isDraft: pr.draft === true,
+    author: pr.user?.login,
+    assignees: (pr.assignees ?? []).map((assignee) => assignee.login),
   }));
 }
 

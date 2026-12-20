@@ -231,6 +231,122 @@ describe('pickFromOpenPrs', () => {
 
     expect(items.every((i) => !i.toggleDrafts)).toBe(true);
   });
+
+  // ─── Author/assignee scope ─────────────────────────────────────────────────
+
+  function makeAuthoredPr(
+    n: number,
+    author: string,
+    options: { draft?: boolean; assignees?: string[] } = {},
+  ): OpenPr {
+    return { ...makeOpenPr(n), isDraft: options.draft ?? false, author, assignees: options.assignees ?? [] };
+  }
+
+  it('opens scoped to the current user and leaves other authors out', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [makeAuthoredPr(1, 'alice'), makeAuthoredPr(2, 'bob')],
+      { filterMode: 'created', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    expect(items.some((i) => i.coordinates?.pullNumber === 1)).toBe(true);
+    expect(items.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
+  });
+
+  it('adds a scope row that widens the list to every open PR', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [makeAuthoredPr(1, 'alice'), makeAuthoredPr(2, 'bob', { draft: true })],
+      { filterMode: 'created', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    const scopeRow = items.find((i) => i.toggleScope);
+    expect(scopeRow).toBeDefined();
+    expect(scopeRow.label).toContain('Show all open PRs');
+    expect(scopeRow.description).toBe('1 PR hidden');
+  });
+
+  it('the scope row switches to every open PR and back to the configured scope', async () => {
+    vi.mocked(vscode.window.showQuickPick)
+      .mockResolvedValueOnce({ label: '$(list-unordered) Show all open PRs', toggleScope: true } as any)
+      .mockResolvedValueOnce({ label: '$(filter) Show only my PRs', toggleScope: true } as any)
+      .mockResolvedValueOnce({
+        label: '#1 — Fix issue 1',
+        coordinates: { owner: 'owner', repo: 'repo', pullNumber: 1 },
+      } as any);
+
+    const result = await pickFromOpenPrs(
+      [makeAuthoredPr(1, 'alice'), makeAuthoredPr(2, 'bob')],
+      { filterMode: 'created', currentUser: 'alice' },
+    );
+
+    expect(result).toEqual({ owner: 'owner', repo: 'repo', pullNumber: 1 });
+
+    const allItems: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[1][0] as any[];
+    expect(allItems.some((i) => i.coordinates?.pullNumber === 2)).toBe(true);
+    expect(allItems[0].label).toContain('Show only my PRs');
+    expect(allItems[0].description).toBe('1 of 2');
+
+    const scopedItems: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[2][0] as any[];
+    expect(scopedItems.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
+  });
+
+  it('keeps the scope row when no PR matches the configured scope', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [makeAuthoredPr(2, 'bob')],
+      { filterMode: 'created', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    expect(items).toHaveLength(1);
+    expect(items[0].toggleScope).toBe(true);
+    expect(items[0].label).toContain('Show all open PRs');
+    expect(items[0].description).toBe('1 PR hidden');
+  });
+
+  it('counts drafts only inside the active scope', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [
+        makeAuthoredPr(1, 'alice', { draft: true }),
+        makeAuthoredPr(2, 'bob', { draft: true }),
+        makeAuthoredPr(3, 'bob'),
+      ],
+      { filterMode: 'created', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    const draftRow = items.find((i) => i.toggleDrafts);
+    expect(draftRow.description).toBe('1 draft PR shown');
+    expect(items.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
+  });
+
+  it('matches the "assigned" scope through the PR assignees', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [makeAuthoredPr(1, 'bob', { assignees: ['alice'] }), makeAuthoredPr(2, 'bob')],
+      { filterMode: 'assigned', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    expect(items.some((i) => i.coordinates?.pullNumber === 1)).toBe(true);
+    expect(items.some((i) => i.coordinates?.pullNumber === 2)).toBe(false);
+  });
+
+  it('offers no scope row when the filter is "all"', async () => {
+    vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined as any);
+    await pickFromOpenPrs(
+      [makeAuthoredPr(1, 'alice'), makeAuthoredPr(2, 'bob')],
+      { filterMode: 'all', currentUser: 'alice' },
+    );
+
+    const items: any[] = vi.mocked(vscode.window.showQuickPick).mock.calls[0][0] as any[];
+    expect(items.every((i) => !i.toggleScope)).toBe(true);
+    expect(items).toHaveLength(2);
+  });
 });
 
 // ─── parsePrUrl pull number bounds (Security Issue #8) ───────────────────────
