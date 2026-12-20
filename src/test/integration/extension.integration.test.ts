@@ -96,11 +96,11 @@ suite('Configuration schema & defaults', () => {
    * and that no default value has been silently changed.
    */
 
-  test('prFilter defaults to "assigned"', () => {
+  test('prFilter defaults to "created"', () => {
     const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
     assert.strictEqual(
       cfg.get<string>('prFilter'),
-      'assigned',
+      'created',
       'prFilter default changed — update package.json and this test in sync',
     );
   });
@@ -120,7 +120,7 @@ suite('Configuration schema & defaults', () => {
   test('prFilter value is one of the declared enum values', () => {
     const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
     const value = cfg.get<string>('prFilter');
-    const validValues = ['both', 'created', 'assigned'];
+    const validValues = ['all', 'both', 'created', 'assigned'];
     assert.ok(
       validValues.includes(value!),
       `prFilter "${value}" is not in the declared enum: ${validValues.join(', ')}`,
@@ -163,7 +163,7 @@ suite('Configuration schema & defaults', () => {
     assert.deepStrictEqual(restored, [], 'Clearing additionalBotLogins should restore it to []');
   });
 
-  test('prFilter can be overridden to "both" and restored to "assigned"', async () => {
+  test('prFilter can be overridden to "both" and restored to "created"', async () => {
     const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
 
     await cfg.update('prFilter', 'both', vscode.ConfigurationTarget.Global);
@@ -173,19 +173,19 @@ suite('Configuration schema & defaults', () => {
     );
 
     // Restore
-    await cfg.update('prFilter', 'assigned', vscode.ConfigurationTarget.Global);
+    await cfg.update('prFilter', 'created', vscode.ConfigurationTarget.Global);
   });
 
-  test('prFilter can be overridden to "created" and restored', async () => {
+  test('prFilter can be overridden to "all" and restored', async () => {
     const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
 
-    await cfg.update('prFilter', 'created', vscode.ConfigurationTarget.Global);
+    await cfg.update('prFilter', 'all', vscode.ConfigurationTarget.Global);
     assert.strictEqual(
       vscode.workspace.getConfiguration(CONFIG_SECTION).get<string>('prFilter'),
-      'created',
+      'all',
     );
 
-    await cfg.update('prFilter', 'assigned', vscode.ConfigurationTarget.Global);
+    await cfg.update('prFilter', 'created', vscode.ConfigurationTarget.Global);
   });
 });
 

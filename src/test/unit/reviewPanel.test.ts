@@ -30,7 +30,15 @@ vi.mock('vscode', () => ({
 }));
 
 import * as vscode from 'vscode';
-import { escapeHtml, safeGithubUrl, ReviewPanel, workPlanToHtml } from '../../reviewPanel';
+import {
+  escapeHtml,
+  formatAbsoluteTime,
+  formatDayLabel,
+  formatRelativeTime,
+  safeGithubUrl,
+  ReviewPanel,
+  workPlanToHtml,
+} from '../../reviewPanel';
 
 // ─── escapeHtml ───────────────────────────────────────────────────────────────
 
@@ -531,4 +539,223 @@ describe('ReviewPanel', () => {
     expect(fakeWebview.html).toContain('complexity-low'); // ?? 'low' fallback
     expect(fakeWebview.html).not.toContain('View on GitHub'); // linkHtml is '' when safeGithubUrl returns null
   });
+
+  // ─── Review title, file link, time and date grouping ──────────────────────
+
+  it('setContent renders the review title when the comment carries one', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '',
+          title: 'Exclude continue-on-error stages',
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'low' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('card-title');
+    expect(fakeWebview.html).toContain('Exclude continue-on-error stages');
+  });
+
+  it('setContent renders the user comments of a comment that carries userReplies', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '',
+          userReplies: ['Do it this way instead', 'Prefer <b>const</b>'],
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'low' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('User comments');
+    expect(fakeWebview.html).toContain('Do it this way instead');
+    expect(fakeWebview.html).toContain('Prefer &lt;b&gt;const&lt;/b&gt;');
+    expect(fakeWebview.html).toContain('<hr/>');
+  });
+
+  it('setContent renders the file chip as a link to the matching review comment', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '',
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'low' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('badge badge-link');
+    expect(fakeWebview.html).toContain('href="https://github.com/owner/repo/pull/1#comment-1"');
+  });
+
+  it('setContent renders the relative review time and the sortable timestamp', () => {
+    const createdAt = new Date(Date.now() - 45 * 60_000).toISOString();
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '', createdAt,
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'low' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('time-ago');
+    expect(fakeWebview.html).toContain('45m ago');
+    expect(fakeWebview.html).toContain('data-created="');
+    expect(fakeWebview.html).toContain('data-day-label="');
+  });
+
+  it('setContent adds the Date grouping control', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('data-group="date"');
+  });
+
+  it('setContent marks a Copilot-reported severity with the copilot badge class and tooltip', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '',
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'high' as const,
+        complexitySource: 'copilot' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).toContain('complexity-from-copilot');
+    expect(fakeWebview.html).toContain('reported by GitHub Copilot');
+  });
+
+  it('setContent marks a locally estimated complexity without the copilot badge class', () => {
+    const panel = ReviewPanel.showLoading(fakeContext as any, 'https://github.com/owner/repo/pull/1');
+    panel.setContent(
+      'https://github.com/owner/repo/pull/1',
+      [{
+        comment: {
+          id: 1, path: 'src/foo.ts', line: 5, body: 'Fix this', reviewer: 'copilot[bot]',
+          htmlUrl: 'https://github.com/owner/repo/pull/1#comment-1', diffHunk: '',
+        },
+        workPlan: '',
+        fileFound: true,
+        complexity: 'medium' as const,
+        complexitySource: 'local' as const,
+      }],
+      { title: '', assignee: null, filesChangedCount: 0 },
+      vi.fn(),
+      vi.fn(),
+    );
+
+    expect(fakeWebview.html).not.toContain('complexity-from-copilot');
+    expect(fakeWebview.html).toContain('estimated locally');
+  });
 });
+
+// ─── formatRelativeTime ──────────────────────────────────────────────────────
+
+describe('formatRelativeTime', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+
+  it('returns "just now" for less than a minute', () => {
+    expect(formatRelativeTime('2026-12-20T11:59:40Z', now)).toBe('just now');
+  });
+
+  it('formats minutes, hours, days, weeks, months and years', () => {
+    expect(formatRelativeTime('2026-12-20T11:30:00Z', now)).toBe('30m ago');
+    expect(formatRelativeTime('2026-12-20T09:00:00Z', now)).toBe('3h ago');
+    expect(formatRelativeTime('2026-12-18T12:00:00Z', now)).toBe('2d ago');
+    expect(formatRelativeTime('2026-12-06T12:00:00Z', now)).toBe('2w ago');
+    expect(formatRelativeTime('2026-09-20T12:00:00Z', now)).toBe('3mo ago');
+    expect(formatRelativeTime('2024-12-20T12:00:00Z', now)).toBe('2y ago');
+  });
+
+  it('returns an empty string for missing or invalid timestamps', () => {
+    expect(formatRelativeTime(undefined, now)).toBe('');
+    expect(formatRelativeTime('not-a-date', now)).toBe('');
+  });
+});
+
+// ─── formatAbsoluteTime ─────────────────────────────────────────────────────
+
+describe('formatAbsoluteTime', () => {
+  it('returns an empty string for missing or invalid timestamps', () => {
+    expect(formatAbsoluteTime(undefined)).toBe('');
+    expect(formatAbsoluteTime('nope')).toBe('');
+  });
+
+  it('returns a non-empty locale string for a valid timestamp', () => {
+    expect(formatAbsoluteTime('2026-12-20T09:25:00Z')).not.toBe('');
+  });
+});
+
+// ─── formatDayLabel ─────────────────────────────────────────────────────────
+
+describe('formatDayLabel', () => {
+  const now = new Date(2026, 11, 20, 15, 0, 0).getTime();
+
+  it('labels the current day as Today', () => {
+    const iso = new Date(2026, 11, 20, 9, 0, 0).toISOString();
+    expect(formatDayLabel(iso, now)).toBe('Today');
+  });
+
+  it('labels the previous day as Yesterday', () => {
+    const iso = new Date(2026, 11, 19, 23, 0, 0).toISOString();
+    expect(formatDayLabel(iso, now)).toBe('Yesterday');
+  });
+
+  it('labels older days with a date and returns an empty string when undated', () => {
+    const iso = new Date(2026, 11, 1, 9, 0, 0).toISOString();
+    expect(formatDayLabel(iso, now)).not.toBe('Today');
+    expect(formatDayLabel(iso, now)).not.toBe('Yesterday');
+    expect(formatDayLabel(iso, now)).not.toBe('');
+    expect(formatDayLabel(undefined, now)).toBe('');
+    expect(formatDayLabel('nope', now)).toBe('');
+  });
+});
+

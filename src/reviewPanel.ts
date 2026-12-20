@@ -188,7 +188,7 @@ export class ReviewPanel {
         <p>No pending Copilot review recommendations found for this PR.</p>
         <p class="empty-sub">Try a PR that has been reviewed by GitHub Copilot.</p>
       </div>`
-      : comments.map(({ comment, workPlan, fileFound, complexity, warnings }, index) => {
+      : comments.map(({ comment, workPlan, fileFound, complexity, complexitySource, warnings }, index) => {
         const fileNotFound = fileFound === false;
         const hasWarnings = warnings && warnings.length > 0;
         const warningTitle = hasWarnings ? warnings!.join('\n') : '';
@@ -198,9 +198,30 @@ export class ReviewPanel {
           : '';
         const complexityLevel = complexity ?? 'low';
         const complexityLabel = complexityLevel === 'low' ? 'LOW' : complexityLevel === 'medium' ? 'MED' : 'HIGH';
+        const fromCopilot = complexitySource === 'copilot';
+        const complexityTitle = fromCopilot
+          ? `Complexity: ${complexityLevel} (reported by GitHub Copilot)`
+          : `Complexity: ${complexityLevel} (estimated locally)`;
+        const complexityClass = fromCopilot
+          ? `complexity-badge complexity-${complexityLevel} complexity-from-copilot`
+          : `complexity-badge complexity-${complexityLevel}`;
+        const createdIso = comment.createdAt ?? '';
+        const relativeTime = formatRelativeTime(createdIso);
+        const absoluteTime = formatAbsoluteTime(createdIso);
+        const createdSortKey = createdIso ? String(Date.parse(createdIso) || 0) : '0';
+        const dayLabel = formatDayLabel(createdIso);
+        const fileChipHtml = linkHref
+          ? `<a class="badge badge-link" href="${linkHref}" target="_blank" rel="noopener" title="Open this review comment on GitHub — ${escapeHtml(comment.path)}">${escapeHtml(comment.path)}</a>`
+          : `<span class="badge" title="${escapeHtml(comment.path)}">${escapeHtml(comment.path)}</span>`;
+        const titleHtml = comment.title
+          ? `<div class="card-title" title="${escapeHtml(comment.title)}">${escapeHtml(comment.title)}</div>`
+          : '';
+        const timeHtml = relativeTime
+          ? `<span class="time-ago" title="Review left: ${escapeHtml(absoluteTime)}">${escapeHtml(relativeTime)}</span>`
+          : '';
         const number = index + 1;
         return `
-        <div class="card" data-id="${comment.id}" data-reviewer="${escapeHtml(comment.reviewer)}" data-file="${escapeHtml(comment.path)}" data-complexity="${complexityLevel}" data-number="${number}">
+        <div class="card" data-id="${comment.id}" data-reviewer="${escapeHtml(comment.reviewer)}" data-file="${escapeHtml(comment.path)}" data-complexity="${complexityLevel}" data-number="${number}" data-created="${createdSortKey}" data-day-label="${escapeHtml(dayLabel)}">
           <input
             type="checkbox"
             class="comment-checkbox"
@@ -209,13 +230,15 @@ export class ReviewPanel {
             aria-label="Select fix for ${escapeHtml(comment.path)}"
           />
           <div class="card-body">
+            ${titleHtml}
             <div class="card-header">
               <span class="card-number">#${number}</span>
-              <span class="badge" title="${escapeHtml(comment.path)}">${escapeHtml(comment.path)}</span>
+              ${fileChipHtml}
               <span class="line-num">line ${comment.line}</span>
-              <span class="complexity-badge complexity-${complexityLevel}" title="Complexity: ${complexityLevel}">${complexityLabel}</span>
+              <span class="${complexityClass}" title="${escapeHtml(complexityTitle)}">${complexityLabel}</span>
               ${fileNotFound ? '<span class="badge badge-warning" title="This file does not exist in the current workspace.">File not found locally</span>' : ''}
               ${hasWarnings ? `<span class="badge badge-warning" title="${escapeHtml(warningTitle)}">⚠ Scope check</span>` : ''}
+              ${timeHtml}
               ${linkHtml}
             </div>
             <details open>
@@ -288,6 +311,7 @@ export class ReviewPanel {
           <button class="group-btn secondary active" data-group="none">None</button>
           <button class="group-btn secondary" data-group="file">File</button>
           <button class="group-btn secondary" data-group="complexity">Complexity</button>
+          <button class="group-btn secondary" data-group="date">Date</button>
         </div>
         <button id="expand-collapse-btn" class="secondary hidden">Collapse All</button>
       </div>
@@ -370,4 +394,63 @@ export function safeGithubUrl(url: string): string | null {
     // invalid URL
   }
   return null;
+}
+
+/**
+ * Formats an ISO timestamp as a compact relative time — the same style GitHub
+ * uses for review comments ("just now", "30m ago", "3h ago", "2d ago", "4w ago",
+ * "5mo ago", "2y ago").
+ *
+ * Returns an empty string when the timestamp is missing or invalid.
+ */
+export function formatRelativeTime(iso: string | undefined, now: number = Date.now()): string {
+  if (!iso) { return ''; }
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) { return ''; }
+
+  const diffMs = now - then;
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 1) { return 'just now'; }
+  if (minutes < 60) { return `${minutes}m ago`; }
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) { return `${hours}h ago`; }
+
+  const days = Math.floor(hours / 24);
+  if (days < 7) { return `${days}d ago`; }
+  if (days < 30) { return `${Math.floor(days / 7)}w ago`; }
+
+  const months = Math.floor(days / 30);
+  if (months < 12) { return `${months}mo ago`; }
+
+  return `${Math.floor(days / 365)}y ago`;
+}
+
+/** Formats an ISO timestamp as an absolute local date/time (used in tooltips). */
+export function formatAbsoluteTime(iso: string | undefined): string {
+  if (!iso) { return ''; }
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) { return ''; }
+  return new Date(parsed).toLocaleString();
+}
+
+/**
+ * Returns the grouping label for the local calendar day of `iso`:
+ * "Today", "Yesterday" or a short locale date. Returns an empty string when the
+ * timestamp is missing or invalid (the panel groups those as "Undated").
+ */
+export function formatDayLabel(iso: string | undefined, now: number = Date.now()): string {
+  if (!iso) { return ''; }
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) { return ''; }
+
+  const startOfDay = (value: Date): number =>
+    new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const target = startOfDay(new Date(parsed));
+  const today = startOfDay(new Date(now));
+
+  if (target === today) { return 'Today'; }
+  if (target === today - dayMs) { return 'Yesterday'; }
+  return new Date(parsed).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }

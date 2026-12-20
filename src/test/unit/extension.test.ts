@@ -19,7 +19,9 @@ vi.mock('vscode', () => ({
 vi.mock('../../auth', () => ({ getGitHubToken: vi.fn() }));
 vi.mock('../../prInput', () => ({ promptForPrUrl: vi.fn(), parsePrUrl: vi.fn(), pickFromOpenPrs: vi.fn() }));
 vi.mock('../../githubApi', () => ({
+  attachReviewTitles: vi.fn(),
   fetchCopilotComments: vi.fn(),
+  fetchCopilotReviewTitles: vi.fn(),
   fetchCurrentUser: vi.fn(),
   fetchHasCopilotReview: vi.fn(),
   fetchPrState: vi.fn(),
@@ -33,7 +35,7 @@ vi.mock('../../reviewPanel', () => ({ ReviewPanel: { createOrShow: vi.fn() } }))
 vi.mock('../../fixApplier', () => ({}));
 vi.mock('../../gitHelper', () => ({ stageFiles: vi.fn(), commitChanges: vi.fn(), pushChanges: vi.fn(), getRemoteOwnerRepo: vi.fn(), getAllRemoteOwnerRepos: vi.fn() }));
 
-import { buildReplyBody, buildCopilotChatPrompt } from '../../extension';
+import { buildReplyBody, buildCopilotChatPrompt, buildAnnotatedComments } from '../../extension';
 
 describe('buildReplyBody', () => {
   it('includes the comment file path', () => {
@@ -117,3 +119,35 @@ describe('buildCopilotChatPrompt', () => {
     expect(prompt).toContain('Issue 2');
   });
 });
+
+// ─── buildAnnotatedComments (Copilot severity wins) ──────────────────────────
+
+describe('buildAnnotatedComments', () => {
+  it('uses the severity GitHub Copilot reported and marks its source', () => {
+    const [annotated] = buildAnnotatedComments([makeComment({ copilotSeverity: 'high' })]);
+
+    expect(annotated.complexity).toBe('high');
+    expect(annotated.complexitySource).toBe('copilot');
+    expect(annotated.workPlan).toBe('');
+    expect(annotated.comment.copilotSeverity).toBe('high');
+  });
+
+  it('falls back to the local heuristic when Copilot did not report a severity', () => {
+    const [annotated] = buildAnnotatedComments([
+      makeComment({ body: 'Use const instead of let' }),
+    ]);
+
+    expect(annotated.complexitySource).toBe('local');
+    expect(annotated.complexity).toBe('low');
+  });
+
+  it('never lets the local heuristic override a Copilot severity', () => {
+    const body = 'Refactor this abstraction layer throughout all callers.';
+    const [annotated] = buildAnnotatedComments([makeComment({ body, copilotSeverity: 'low' })]);
+
+    // Locally this body scores HIGH; Copilot's LOW must win.
+    expect(annotated.complexity).toBe('low');
+    expect(annotated.complexitySource).toBe('copilot');
+  });
+});
+
